@@ -304,6 +304,7 @@ export function assembleCompactBuzzWriter(
     };
   });
   const { discoveryEnabled, minPostLength, maxPostLength, ...profile } = account;
+  void discoveryEnabled; void minPostLength; void maxPostLength;
   return productionPacketSchema.parse({
     schemaVersion: 2, runId: input.runId, writerId: "chatgpt-routine-worker",
     model: input.model, createdAt: input.createdAt, initialSeed: input.initialSeed,

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { ExemplaryPost } from "@/lib/types";
+import { groupReferencePosts, getReferenceSource, normalizeReferenceSource } from "@/lib/reference-post-groups";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -10,7 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Field, Textarea } from "@/components/ui/field";
+import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
@@ -21,9 +22,11 @@ type ExemplaryPostManagerProps = {
   selectedAccountId: string | null;
 };
 
-export function ExemplaryPostManager({
-  selectedAccountId,
-}: ExemplaryPostManagerProps) {
+export function ExemplaryPostManager({ selectedAccountId }: ExemplaryPostManagerProps) {
+  return selectedAccountId ? <AccountReferencePosts key={selectedAccountId} selectedAccountId={selectedAccountId} /> : null;
+}
+
+function AccountReferencePosts({ selectedAccountId }: { selectedAccountId: string }) {
   const toast = useToast();
   const confirm = useConfirm();
 
@@ -32,11 +35,17 @@ export function ExemplaryPostManager({
   const [error, setError] = useState<string | null>(null);
 
   const [text, setText] = useState("");
+  const [platform, setPlatform] = useState<"x" | "threads">("x");
+  const [handle, setHandle] = useState("");
+  const [url, setUrl] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const resetForm = () => { setText(""); setExplanation(""); setHandle(""); setUrl(""); setEditingId(null); };
   const [explanation, setExplanation] = useState("");
   const [isAdding, setIsAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
+    setPosts([]); setText(""); setExplanation(""); setHandle(""); setUrl(""); setEditingId(null);
     if (!selectedAccountId) return;
     let cancelled = false;
 
@@ -68,20 +77,20 @@ export function ExemplaryPostManager({
     if (!selectedAccountId || !text.trim() || !explanation.trim()) return;
     setIsAdding(true);
     try {
+      const source = normalizeReferenceSource({ platform, handle, url });
       const res = await fetch(
-        `/api/accounts/${selectedAccountId}/exemplary-posts`,
+        `/api/accounts/${selectedAccountId}/exemplary-posts${editingId ? `/${editingId}` : ""}`,
         {
-          method: "POST",
+          method: editingId ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, explanation, platform: "x" }),
+          body: JSON.stringify({ text, explanation, source }),
         },
       );
       const data = await res.json();
       if (!data.ok) throw new Error(data.message ?? "登録に失敗しました。");
-      setPosts((prev) => [data.post, ...prev]);
-      setText("");
-      setExplanation("");
-      toast.success("お手本投稿を追加しました。");
+      setPosts((prev) => editingId ? prev.map(p => p.id === editingId ? data.post : p) : [data.post, ...prev]);
+      resetForm();
+      toast.success(editingId ? "参考投稿を更新しました。" : "参考投稿を追加しました。");
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -102,7 +111,7 @@ export function ExemplaryPostManager({
     setDeletingId(post.id);
     try {
       const res = await fetch(
-        `/api/accounts/${selectedAccountId}/exemplary-posts?id=${post.id}`,
+        `/api/accounts/${selectedAccountId}/exemplary-posts/${post.id}`,
         { method: "DELETE" },
       );
       if (!res.ok) throw new Error();
@@ -117,18 +126,29 @@ export function ExemplaryPostManager({
 
   if (!selectedAccountId) return null;
 
-  const canSubmit = Boolean(text.trim() && explanation.trim());
+  const canSubmit = Boolean(text.trim() && explanation.trim() && handle.trim());
+  const groups = groupReferencePosts(posts);
+  const editPost = (post: ExemplaryPost) => {
+    const source = getReferenceSource(post);
+    setEditingId(post.id); setText(post.text); setExplanation(post.explanation);
+    setPlatform(source?.platform ?? "x"); setHandle(source?.handle ?? ""); setUrl(source?.url ?? "");
+  };
 
   return (
     <Card className="flex flex-col">
       <CardHeader>
-        <CardTitle>お手本投稿</CardTitle>
+        <CardTitle>参考投稿・取得元アカウント別</CardTitle>
         <CardDescription>
-          真似したい文体や構成の例を登録すると、生成される投稿に反映されます。
+          この運用アカウント専用の参考投稿を、取得元のSNSアカウントごとにまとめます。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex-1 space-y-4">
         <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="取得元SNS">{id => <Select id={id} value={platform} onChange={e => setPlatform(e.target.value as "x" | "threads")}><option value="x">X</option><option value="threads">Threads</option></Select>}</Field>
+            <Field label="取得元アカウント">{id => <Input id={id} value={handle} onChange={e => setHandle(e.target.value)} placeholder="@handle" />}</Field>
+          </div>
+          <Field label="原典URL（任意）">{id => <Input id={id} value={url} onChange={e => setUrl(e.target.value)} placeholder="https://..." />}</Field>
           <Field label="投稿本文">
             {(id) => (
               <Textarea
@@ -154,7 +174,8 @@ export function ExemplaryPostManager({
               />
             )}
           </Field>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            {editingId && <Button size="sm" variant="ghost" onClick={resetForm}>キャンセル</Button>}
             <Button
               size="sm"
               loading={isAdding}
@@ -162,7 +183,7 @@ export function ExemplaryPostManager({
               onClick={handleAdd}
             >
               {isAdding ? null : <PlusIcon className="h-3.5 w-3.5" />}
-              追加する
+              {editingId ? "更新する" : "追加する"}
             </Button>
           </div>
         </div>
@@ -186,17 +207,23 @@ export function ExemplaryPostManager({
             description="上のフォームから、参考にしたい投稿を登録してください。"
           />
         ) : (
-          <ul className="max-h-72 space-y-2 overflow-y-auto pr-1">
-            {posts.map((post) => (
+          <div className="space-y-4">
+            {groups.map(group => <section key={group.key} className="space-y-2 rounded-lg border border-border p-3">
+              <div className="flex items-center justify-between gap-2"><h4 className="font-medium">{group.source ? `${group.source.platform === "x" ? "X" : "Threads"} / @${group.source.handle}` : "取得元未設定"} ({group.posts.length})</h4>
+              {group.source && <Button size="sm" variant="ghost" onClick={() => { resetForm(); setPlatform(group.source!.platform); setHandle(group.source!.handle); }}>この取得元に追加</Button>}</div>
+              <ul className="space-y-2">
+            {group.posts.map((post) => (
               <li
                 key={post.id}
                 className="rounded-lg border border-border bg-background p-3"
               >
                 <p className="whitespace-pre-wrap text-sm">{post.text}</p>
+                {getReferenceSource(post)?.url && <a className="text-xs underline" href={getReferenceSource(post)?.url} target="_blank" rel="noreferrer">原典</a>}
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   理由: {post.explanation}
                 </p>
-                <div className="mt-2 flex justify-end">
+                <div className="mt-2 flex justify-end gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => editPost(post)}>編集・取得元変更</Button>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -212,7 +239,9 @@ export function ExemplaryPostManager({
                 </div>
               </li>
             ))}
-          </ul>
+              </ul>
+            </section>)}
+          </div>
         )}
       </CardContent>
     </Card>

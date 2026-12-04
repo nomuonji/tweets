@@ -1,23 +1,14 @@
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
-import { buildPrompt } from "@/lib/gemini/prompt";
-import { generateSuggestion, generateSuggestions, type GenerationProvider } from "@/lib/ai/generation-client";
-import type { GeminiSuggestion } from "@/lib/gemini/parser";
+import { sampleReferencePosts } from "@/lib/reference-post-groups";
 import type { AccountDoc, DraftDoc, ExemplaryPost, PostDoc, Tip, Platform } from "@/lib/types";
 import { getExternalPostsForAccount, getPatternStats } from "./firestore.server";
-import { extractPattern, engagementRate } from "@/lib/pattern";
-import { normalizeThreadsTopicTag } from "@/lib/threads-topic-tag";
-import { isPublishingEnabled } from "@/lib/account-gates";
-import { markProductUsed, pickPromoProduct } from "./product-service";
+import { engagementRate } from "@/lib/pattern";
+import { pickPromoProduct } from "./product-service";
 import {
   belongsToCharacterVersion,
   getCharacterVersion,
 } from "@/lib/character-version";
-
-// --- Utility Functions ---
-function normalizeText(value: string) {
-  return value.replace(/\s+/g, " ").trim().toLowerCase();
-}
 
 // --- Data Fetching Functions ---
 async function fetchTopPosts(
@@ -130,8 +121,8 @@ async function fetchSelectedTips(tipIds: string[]): Promise<Tip[]> {
 }
 
 async function fetchExemplaryPosts(accountId: string): Promise<ExemplaryPost[]> {
-  const snapshot = await adminDb.collection("accounts").doc(accountId).collection("exemplary_posts").orderBy("created_at", "desc").limit(10).get();
-  return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as ExemplaryPost[];
+  const snapshot = await adminDb.collection("accounts").doc(accountId).collection("exemplary_posts").orderBy("created_at", "desc").limit(100).get();
+  return sampleReferencePosts(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as ExemplaryPost[], 10);
 }
 
 // --- Core Service Functions ---
