@@ -1,6 +1,7 @@
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import type { AccountDoc, CharacterSheetRevision } from "@/lib/types";
+import { normalizeMyPortalReferencePostIds } from "@/lib/shared-reference-research";
 import {
   characterSheetChanged,
   getCharacterVersion,
@@ -86,6 +87,7 @@ type UpdateAccountParams = Partial<{
   autoPostEnabled: boolean;
   postSchedule: string[];
   selectedTipIds: string[];
+  myPortalReferencePostIds: string[];
   r18Mode: boolean;
 }>;
 
@@ -182,6 +184,10 @@ export async function updateAccount(
       ...params,
       updated_at: now,
     };
+
+    if ("myPortalReferencePostIds" in params) {
+      updateData.myPortalReferencePostIds = normalizeMyPortalReferencePostIds(params.myPortalReferencePostIds);
+    }
 
     if (
       typeof params.concept === "string" &&

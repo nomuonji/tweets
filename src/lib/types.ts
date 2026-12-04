@@ -151,6 +151,8 @@ export interface AccountDoc {
   maxPostLength?: number | null;
   r18Mode?: boolean;
   discoveryKeywords?: string[];
+  /** Optional pinned X post IDs in the My Portal shared timeline corpus; no body copies. */
+  myPortalReferencePostIds?: string[];
   referenceAccountIds?: string[];
   generationStrategy?: GenerationStrategy;
   /** 0..1. Probability a generation deliberately tries a new structure/topic

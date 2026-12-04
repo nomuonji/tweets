@@ -1,6 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion, belongsToCharacterVersion } from "@/lib/character-version";
 import { extractPattern } from "@/lib/pattern";
+import { buildSharedReferencePlan } from "@/lib/shared-reference-research";
 import type {
   AccountDoc,
   DraftDoc,
@@ -42,6 +43,8 @@ export type GenerationBrief = {
     requested: number;
     draftsMissingStructure: number;
   };
+  /** Read-only shared corpus selection instructions for a connected agent. */
+  referenceResearch: ReturnType<typeof buildSharedReferencePlan>;
   /** 型 catalogue: selected tips plus tips linked to this account. */
   tips: Array<{ id: string; title: string; text: string }>;
   /** Style samples. The strongest reproduction lever per docs/reference-style-policy.md. */
@@ -299,6 +302,7 @@ export async function buildGenerationBrief(
     "Decide the 型 (structure) for each draft first, and make every draft use a different 型.",
     "Every draft needs a different opening line. Never start two drafts the same way.",
     "One claim per draft. Do not merge two ideas into one post.",
+    "Resolve referenceResearch through the connected My Portal read-only tool when available. Select only relevant references; no copying shared bodies into local storage or substituting them for required evidence.",
     "Before using an external post, compare its actual text with this account’s character sheet, intended reader and subject. Reject off-topic results even when metrics are high; searchKeyword is retrieval provenance, not proof of relevance.",
     "External metrics differ: likeRatio means likes/followers; exposurePerFollower means impressions/followers. Neither proves causation or audience fit.",
     "Use higher-exposure and higher-like samples as hypotheses. Use recent-contrast to inspect topics and structures beyond high-ranked posts; it is NOT a low-performing control group.",
@@ -330,6 +334,7 @@ export async function buildGenerationBrief(
       draftsMissingStructure: usable.filter((draft) => !draft.provenance?.structure)
         .length,
     },
+    referenceResearch: buildSharedReferencePlan(account),
     tips: tips.map((tip) => ({ id: tip.id, title: tip.title, text: tip.text })),
     exemplary: exemplary.map((post) => ({
       id: post.id,
