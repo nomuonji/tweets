@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase/admin";
+import { normalizeReferenceSource } from "@/lib/reference-post-groups";
 
 // お手本投稿を更新
 export async function PUT(request: Request, { params }: { params: { id: string, postId: string } }) {
@@ -7,8 +8,11 @@ export async function PUT(request: Request, { params }: { params: { id: string, 
     const { id, postId } = params;
     const body = await request.json();
     const { text, explanation } = body;
+    let source;
+    try { source = body.source === undefined ? undefined : normalizeReferenceSource(body.source); }
+    catch (error) { return NextResponse.json({ ok: false, message: (error as Error).message }, { status: 400 }); }
 
-    if (!text || !explanation) {
+    if (typeof text !== "string" || !text.trim() || typeof explanation !== "string" || !explanation.trim()) {
       return NextResponse.json(
         { ok: false, message: "Text and explanation are required." },
         { status: 400 },
@@ -25,6 +29,7 @@ export async function PUT(request: Request, { params }: { params: { id: string, 
     const updatedData = {
       text,
       explanation,
+      ...(source === undefined ? {} : { source }),
       updated_at: new Date().toISOString(),
     };
 

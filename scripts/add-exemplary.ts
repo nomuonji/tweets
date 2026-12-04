@@ -19,6 +19,7 @@
  */
 import { adminDb } from "@/lib/firebase/admin";
 import "dotenv/config";
+import { sourceFromUrl } from "../src/lib/reference-post-groups";
 
 function arg(name: string): string | undefined {
   const idx = process.argv.indexOf(`--${name}`);
@@ -41,6 +42,7 @@ async function main() {
   const rawText = requireArg("text");
   const explanation = requireArg("explanation");
   const sourceUrl = arg("source-url") ?? "";
+  const source = sourceUrl ? sourceFromUrl(sourceUrl) : null;
   const text = rawText.replace(/\\n/g, "\n");
 
   const accountDoc = await adminDb.collection("accounts").doc(accountId).get();
@@ -67,7 +69,7 @@ async function main() {
     .doc(accountId)
     .collection("exemplary_posts")
     .doc();
-  await ref.set({ text, explanation, created_at: now, updated_at: now });
+  await ref.set({ text, explanation, source, created_at: now, updated_at: now });
   console.log(`saved ${accountId}/${ref.id}`);
 }
 

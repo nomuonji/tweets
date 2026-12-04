@@ -654,7 +654,15 @@ export interface ScoreOptions {
   proxyValue?: number;
 }
 
+export interface ReferencePostSource {
+  platform: "x" | "threads";
+  handle: string;
+  /** Original post or profile URL, if known. */
+  url?: string;
+}
+
 export interface ExemplaryPost {
+  source?: ReferencePostSource | null;
   id: string;
   text: string;
   explanation: string;

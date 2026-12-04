@@ -1,6 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion, belongsToCharacterVersion } from "@/lib/character-version";
 import { extractPattern } from "@/lib/pattern";
+import { groupReferencePosts, sampleReferencePosts, getReferenceSource } from "@/lib/reference-post-groups";
 import type {
   AccountDoc,
   DraftDoc,
@@ -45,7 +46,8 @@ export type GenerationBrief = {
   /** 型 catalogue: selected tips plus tips linked to this account. */
   tips: Array<{ id: string; title: string; text: string }>;
   /** Style samples. The strongest reproduction lever per docs/reference-style-policy.md. */
-  exemplary: Array<{ id: string; text: string; explanation: string }>;
+  exemplary: Array<{ id: string; text: string; explanation: string; source: ReturnType<typeof getReferenceSource> }>;
+  referenceGroups: Array<{ key: string; source: ReturnType<typeof getReferenceSource>; postIds: string[] }>;
   /** Stratified outside examples; the agent must verify relevance before use. */
   external: Array<{
     id: string;
@@ -116,9 +118,9 @@ async function fetchExemplary(accountId: string): Promise<ExemplaryPost[]> {
     .doc(accountId)
     .collection("exemplary_posts")
     .orderBy("created_at", "desc")
-    .limit(10)
+    .limit(100)
     .get();
-  return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as ExemplaryPost);
+  return sampleReferencePosts(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as ExemplaryPost), 10);
 }
 
 async function fetchRecentPosts(accountId: string): Promise<PostDoc[]> {
@@ -331,10 +333,12 @@ export async function buildGenerationBrief(
         .length,
     },
     tips: tips.map((tip) => ({ id: tip.id, title: tip.title, text: tip.text })),
+    referenceGroups: groupReferencePosts(exemplary).map(group => ({ key: group.key, source: group.source, postIds: group.posts.map(post => post.id) })),
     exemplary: exemplary.map((post) => ({
       id: post.id,
       text: post.text,
       explanation: post.explanation,
+      source: getReferenceSource(post),
     })),
     external,
     measurementWindow: measuredPatternStats?.measurementWindow ?? null,
