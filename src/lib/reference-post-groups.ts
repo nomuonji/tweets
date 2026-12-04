@@ -10,7 +10,7 @@ export function sourceFromUrl(value: string): ReferencePostSource {
   if (platform === "threads" && !parts[0].startsWith("@")) throw new Error("Threads source handle required.");
   if (platform === "x" && ["i","home","search","explore","intent","share","settings","messages","notifications"].includes(parts[0].toLowerCase())) throw new Error("X source handle required.");
   const handle = parts[0].replace(/^@/, "").toLowerCase();
-  if (!/^[a-z0-9_.]{1,30}$/.test(handle)) throw new Error("Invalid source handle.");
+  if (!/^[a-z0-9_.]{1,30}$/.test(handle) || (platform === "x" && !/^[a-z0-9_]{1,15}$/.test(handle))) throw new Error("Invalid source handle.");
   return { platform, handle, url: u.origin + u.pathname };
 }
 

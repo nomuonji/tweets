@@ -22,9 +22,11 @@ type ExemplaryPostManagerProps = {
   selectedAccountId: string | null;
 };
 
-export function ExemplaryPostManager({
-  selectedAccountId,
-}: ExemplaryPostManagerProps) {
+export function ExemplaryPostManager({ selectedAccountId }: ExemplaryPostManagerProps) {
+  return selectedAccountId ? <AccountReferencePosts key={selectedAccountId} selectedAccountId={selectedAccountId} /> : null;
+}
+
+function AccountReferencePosts({ selectedAccountId }: { selectedAccountId: string }) {
   const toast = useToast();
   const confirm = useConfirm();
 

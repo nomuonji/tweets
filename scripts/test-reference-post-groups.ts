@@ -7,6 +7,8 @@ assert.equal(sourceFromUrl("https://x.com/Example").handle,"example");
 assert.throws(()=>normalizeReferenceSource({platform:"x",handle:"other",url:"https://x.com/example/status/1"}));
 assert.throws(()=>sourceFromUrl("https://x.com.evil.test/example/status/1"));
 assert.throws(()=>sourceFromUrl("javascript:alert(1)"));
+assert.throws(()=>sourceFromUrl("https://x.com/not.a.handle"));
+assert.throws(()=>sourceFromUrl("https://x.com/i/status/123"));
 const rows = [{id:"1",source:a},{id:"2",source:a},{id:"3",source:b},{id:"old",source:null},{id:"4",source:a}];
 const groups=groupReferencePosts(rows);
 assert.deepEqual(groups.map(g=>[g.key,g.posts.map(p=>p.id)]), [["x:example",["1","2","4"]],["threads:example",["3"]],["unknown",["old"]]]);
