@@ -258,6 +258,7 @@ export async function savePatternStats(
  * Kept as a fail-closed compatibility symbol for old imports.
  */
 export async function saveDraft(_draft: Omit<DraftDoc, 'id'> & { id?: string }): Promise<DraftDoc> {
+    void _draft;
     throw new Error("Direct saveDraft is disabled. Use submit_buzz_harness_run and the harness-bound create_drafts tool.");
 }
 
