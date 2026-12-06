@@ -1,6 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion, belongsToCharacterVersion } from "@/lib/character-version";
 import { extractPattern } from "@/lib/pattern";
+import { isFullStyleSample, isEditorialCandidate } from "@/lib/reference-quality";
 import type {
   AccountDoc,
   DraftDoc,
@@ -274,7 +275,7 @@ export async function buildGenerationBrief(
       medianEngagementRate: stat.medianEngagementRate,
     }));
 
-  const external = sampleExternal(externalPosts, EXTERNAL_LIMIT)
+  const external = sampleExternal(externalPosts.filter((post) => isEditorialCandidate(post.text)), EXTERNAL_LIMIT)
     .map(({ post, followers, likes, likeRatio, exposurePerFollower, sampleLane }) => ({
       id: post.id,
       author: post.author_handle ?? "unknown",
@@ -299,6 +300,8 @@ export async function buildGenerationBrief(
     "Decide the 型 (structure) for each draft first, and make every draft use a different 型.",
     "Every draft needs a different opening line. Never start two drafts the same way.",
     "One claim per draft. Do not merge two ideas into one post.",
+    "Select the observation before the structure: identify a specific surprising tension, useful distinction or revealing detail. Reject merely familiar sentiments and paraphrases of existing drafts; never invent firsthand experiences.",
+    "Style samples are full-text references only. If none fit the current character, write without them; do not restore old personas or use summaries as style evidence.",
     "Before using an external post, compare its actual text with this account’s character sheet, intended reader and subject. Reject off-topic results even when metrics are high; searchKeyword is retrieval provenance, not proof of relevance.",
     "External metrics differ: likeRatio means likes/followers; exposurePerFollower means impressions/followers. Neither proves causation or audience fit.",
     "Use higher-exposure and higher-like samples as hypotheses. Use recent-contrast to inspect topics and structures beyond high-ranked posts; it is NOT a low-performing control group.",
@@ -331,10 +334,10 @@ export async function buildGenerationBrief(
         .length,
     },
     tips: tips.map((tip) => ({ id: tip.id, title: tip.title, text: tip.text })),
-    exemplary: exemplary.map((post) => ({
+    exemplary: exemplary.filter(isFullStyleSample).filter((post) => isEditorialCandidate(post.text)).map((post) => ({
       id: post.id,
       text: post.text,
-      explanation: post.explanation,
+      explanation: post.explanation ?? "",
     })),
     external,
     measurementWindow: measuredPatternStats?.measurementWindow ?? null,

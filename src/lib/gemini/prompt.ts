@@ -8,6 +8,7 @@ import type {
   Tip,
   Platform,
 } from "@/lib/types";
+import { isFullStyleSample, isEditorialCandidate } from "@/lib/reference-quality";
 
 export function buildPrompt(
   topPosts: PostDoc[],
@@ -46,14 +47,6 @@ export function buildPrompt(
 
   const compact = (value: string, max = 180) =>
     value.replace(/\s+/g, " ").trim().slice(0, max);
-  // Style samples carry rhythm through line breaks: collapse horizontal
-  // whitespace but keep paragraph breaks so the model can imitate them.
-  const compactMultiline = (value: string, max = 400) =>
-    value
-      .replace(/[ \t　]+/g, " ")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim()
-      .slice(0, max);
   const performanceSignal = (post: PostDoc) => {
     const metrics = post.metrics;
     const structure = post.pattern?.structure ?? "未分類";
@@ -86,9 +79,10 @@ character sheet and use the source only for an abstract writing technique.
   const performanceSection = topPosts.length > 0
     ? `\n[Past Performance Signals — technique only]\n${topPosts.map(performanceSignal).join("\n")}\nUse only these abstract structure/reaction signals. The original post text is intentionally omitted so its old topic and wording cannot leak into the new post.\n`
     : "";
-  const styleSection = exemplaryPosts.length > 0
-    ? `\n[Account Style Samples — imitate line breaks and rhythm, not just words]\n${exemplaryPosts
-        .map((post) => `- ${compactMultiline(post.text)} (意図: ${compact(post.explanation, 120)})`)
+  const styleSamples = exemplaryPosts.filter(isFullStyleSample).filter((post) => isEditorialCandidate(post.text));
+  const styleSection = styleSamples.length > 0
+    ? `\n[Account Style Samples — imitate line breaks and rhythm, not just words]\n${styleSamples
+        .map((post) => `- ${post.text} (意図: ${compact(post.explanation ?? "", 120)})`)
         .join("\n")}\n`
     : "";
   const tipSection = tips.length > 0
@@ -101,8 +95,9 @@ character sheet and use the source only for an abstract writing technique.
         .map((reference) => `- ${compact(reference.title, 80)}: ${compact(reference.text, 160)}`)
         .join("\n")}\n`
     : "";
-  const externalSection = externalPosts.length > 0
-    ? `\n[External Search Candidates — relevance is NOT verified]\n${externalPosts
+  const editorialCandidates = externalPosts.filter((post) => isEditorialCandidate(post.text));
+  const externalSection = editorialCandidates.length > 0
+    ? `\n[External Search Candidates — relevance is NOT verified]\n${editorialCandidates
         .slice(0, 12)
         .map((post) => {
           const pattern = post.pattern
@@ -280,7 +275,7 @@ character sheet and use the source only for an abstract writing technique.
   const inputValuesBlock = `
 # 2. INPUT VALUES (SOURCE MATERIAL)
 First apply the character sheet. Then use the following material only as
-secondary evidence for topic selection, structure, and originality. Examples
+secondary evidence for topic selection, structure, and originality. Select a specific revealing observation or useful distinction before choosing a structure. Reject familiar sentiments and near-duplicates. Never invent personal experiences. Examples
 are not a definition of the character and must not override the sheet.
 ${characterSheetSection}${performanceSection}${styleSection}${tipSection}${referenceSection}${externalSection}${patternSection}${contentSection}${explorationSection}${promoSection}`;
 
