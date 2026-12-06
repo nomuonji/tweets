@@ -1,23 +1,13 @@
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
-import { buildPrompt } from "@/lib/gemini/prompt";
-import { generateSuggestion, generateSuggestions, type GenerationProvider } from "@/lib/ai/generation-client";
-import type { GeminiSuggestion } from "@/lib/gemini/parser";
 import type { AccountDoc, DraftDoc, ExemplaryPost, PostDoc, Tip, Platform } from "@/lib/types";
 import { getExternalPostsForAccount, getPatternStats } from "./firestore.server";
-import { extractPattern, engagementRate } from "@/lib/pattern";
-import { normalizeThreadsTopicTag } from "@/lib/threads-topic-tag";
-import { isPublishingEnabled } from "@/lib/account-gates";
-import { markProductUsed, pickPromoProduct } from "./product-service";
+import { engagementRate } from "@/lib/pattern";
+import { pickPromoProduct } from "./product-service";
 import {
   belongsToCharacterVersion,
   getCharacterVersion,
 } from "@/lib/character-version";
-
-// --- Utility Functions ---
-function normalizeText(value: string) {
-  return value.replace(/\s+/g, " ").trim().toLowerCase();
-}
 
 // --- Data Fetching Functions ---
 async function fetchTopPosts(
