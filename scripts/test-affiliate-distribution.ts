@@ -15,6 +15,7 @@ import {
   type AffiliateOfferRecord,
 } from "@/lib/affiliate-distribution-policy";
 import type { AccountDoc, PostDoc } from "@/lib/types";
+import { selectOwnedContentRoutes } from "@/lib/owned-content-routing";
 
 const now = DateTime.fromISO("2026-09-20T12:00:00.000Z");
 
@@ -401,6 +402,27 @@ async function main() {
     ),
     "reconcile_only",
   );
+
+  // Real regression: Yohaku's source was moved to Ken while its four
+  // existing articles still targeted the old account. Previously all vanished.
+  const source = {id:"yohaku",status:"active",allowed_account_ids:["ken"],allowed_platforms:["threads"]};
+  const old = {id:"old-article",source_id:source.id,status:"active",allowed_account_ids:["nagi"]};
+  const fixed = {...old,id:"fixed-article",allowed_account_ids:["ken"]};
+  const unrestricted = {...old,id:"unrestricted",allowed_account_ids:[]};
+  const overlapSource = {...source,id:"shared",allowed_account_ids:["ken","nagi"]};
+  const narrow = {...old,id:"narrow",source_id:"shared"};
+  const routes = selectOwnedContentRoutes({id:"ken",platform:"threads"},[source,overlapSource],[
+    old,fixed,unrestricted,narrow,
+    {...old,id:"paused",status:"paused"},
+    {...old,id:"foreign",source_id:"unknown"},
+  ],100);
+  assert.deepEqual(routes.candidateItems.map(i=>i.id),["fixed-article","unrestricted"]);
+  assert.deepEqual(routes.routingDiagnostics.conflicts,[{sourceId:"yohaku",itemId:"old-article",reason:"disjoint_explicit_allowlists"}]);
+  assert.equal(routes.routingDiagnostics.explicitAllowlistConflictCount,1);
+  assert.equal(selectOwnedContentRoutes({id:"ken",platform:"x"},[source],[old],100).routingDiagnostics.explicitAllowlistConflictCount,0);
+  assert.equal(selectOwnedContentRoutes({id:"ken",platform:"threads"},[{...source,status:"paused"}],[old],100).routingDiagnostics.explicitAllowlistConflictCount,0);
+  assert.equal(selectOwnedContentRoutes({id:"ken",platform:"threads"},[source],[{...old,allowed_account_ids:["ken"]}],100).routingDiagnostics.explicitAllowlistConflictCount,0);
+  assert.deepEqual(old.allowed_account_ids,["nagi"],"diagnostics cannot widen permissions");
 
   console.log("Affiliate distribution policy tests passed.");
 }
