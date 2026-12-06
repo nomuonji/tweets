@@ -9,7 +9,7 @@ export function isFullStyleSample(post: {
   content_status?: string;
 }): boolean {
   const text = post.text ?? "";
-  if (!text.trim() || /【(?:内容要約|原文ではない|抜粋)|(?:…|\.\.\.)\s*$/.test(text)) return false;
+  if (!text.trim() || /【(?:内容要約|原文ではない|抜粋)/.test(text)) return false;
   const status = post.content_status?.toLowerCase();
   return status === "full_text" || status === "full" || status === "verified_full_text" ||
     (!status && /原文写し|原文全文/.test(post.explanation ?? ""));
