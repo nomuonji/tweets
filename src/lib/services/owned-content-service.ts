@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import { getAccount } from "@/lib/services/firestore.server";
 import type { AccountDoc, Platform, PostDoc } from "@/lib/types";
+import { selectOwnedContentRoutes } from "@/lib/owned-content-routing";
 
 export type OwnedContentSourceType = "website" | "note" | "newsletter" | "other";
 export type OwnedContentSourceStatus = "active" | "paused" | "archived";
@@ -400,12 +401,16 @@ export async function getOwnedContentDistributionWork(
   const account = await getAccount(accountId);
   if (!account) throw new Error("Account not found.");
 
-  const [sources, allItems, postsSnapshot] = await Promise.all([
+  const [sources, itemSnapshot, postsSnapshot] = await Promise.all([
     listOwnedContentSources({ accountId, status: "active", limit: 200 }),
-    listOwnedContentItems({ accountId, status: "active", limit: Math.max(limit * 5, 100) }),
+    itemCollection().get(),
     adminDb.collection("posts").where("account_id", "==", accountId).limit(500).get(),
   ]);
   const sourceMap = new Map(sources.map((source) => [source.id, source]));
+  const { candidateItems: allItems, routingDiagnostics } = selectOwnedContentRoutes(
+    account, sources, itemSnapshot.docs.map(mapItem).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    Math.max(limit * 5, 100),
+  );
   const performanceByItem = new Map<string, {
     postCount: number;
     impressions: number;
@@ -475,6 +480,7 @@ export async function getOwnedContentDistributionWork(
     accountId,
     sources,
     candidates,
+    routingDiagnostics,
     summary: {
       sourceCount: sources.length,
       eligibleItemCount: candidates.length,
