@@ -14,6 +14,8 @@ export type StrategyEvidence = {
   quality: "observed" | "reported" | "inferred" | "unknown";
   observation: string;
   limitation: string;
+  verdict: "supports" | "contradicts" | "inconclusive";
+  baseline_character_version?: number;
 };
 export type StrategyPreparation = {
   title: string;
@@ -69,6 +71,8 @@ export function strategyReviewGaps(record: StrategyPreparation): string[] {
   for (const kind of kinds) {
     const accepted = record.evidence.some(e =>
       e.kind === kind && (e.quality === "observed" || (kind !== "own_baseline" && kind !== "offer_permission" && e.quality === "reported")) &&
+      (kind === "counterevidence" ? e.verdict !== "inconclusive" && (e.verdict === "supports" || e.verdict === "contradicts") : e.verdict === "supports") &&
+      (kind !== "own_baseline" || e.baseline_character_version === record.baseline_character_version) &&
       meaningful(e.ref) && meaningful(e.observation) && meaningful(e.limitation) &&
       Number.isFinite(Date.parse(e.observed_at)),
     );
