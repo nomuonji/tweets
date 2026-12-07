@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { observedCount, observedRevenue, observedRatio, summarizeFunnelCoverage } from "@/lib/monetization-funnel";
 import { PageHeader, Stat } from "@/components/ui/page-header";
 import {
   Card,
@@ -108,9 +109,14 @@ function formatReward(offer: AffiliateOfferRecord) {
 }
 
 function formatRevenue(value: unknown) {
-  const amount = Number(value ?? 0);
-  if (!Number.isFinite(amount) || amount === 0) return "—";
-  return amount.toLocaleString();
+  return observedRevenue(value)?.toLocaleString() ?? "未計測";
+}
+function formatCount(value: unknown) {
+  return observedCount(value)?.toLocaleString() ?? "未計測";
+}
+function formatRatio(numerator: unknown, denominator: unknown) {
+  const ratio = observedRatio(numerator, denominator);
+  return ratio === null ? "未計測" : `${(ratio * 100).toFixed(2)}%`;
 }
 
 function accountLabel(account: AccountDoc) {
@@ -215,10 +221,7 @@ export default async function MonetizationPage() {
     (sum, offer) => sum + Number(offer.performance?.published_replies ?? 0),
     0,
   );
-  const offerConversions = offers.reduce(
-    (sum, offer) => sum + Number(offer.performance?.conversions ?? 0),
-    0,
-  );
+  const funnel = summarizeFunnelCoverage(activeOffers.map(offer => offer.performance));
   const itemsBySource = new Map<string, OwnedContentItemRecord[]>();
   for (const item of ownedItems) {
     const list = itemsBySource.get(item.source_id) ?? [];
@@ -502,8 +505,20 @@ export default async function MonetizationPage() {
         <div className="grid gap-3 sm:grid-cols-3">
           <Stat label="配信可能" value={activeOffers.length} hint="status = active" />
           <Stat label="公開済みPR返信" value={offerPublishedReplies} hint="offer performance" />
-          <Stat label="成果件数" value={offerConversions} hint="手動/ASP取込を含む" />
+          <Stat label="成果件数（観測分）" value={formatCount(funnel.conversions.observedSum)} hint={`公開済みの有効案件 ${funnel.conversions.known}/${funnel.conversions.total} 件を計測`} />
         </div>
+        <Card>
+          <CardHeader>
+            <CardTitle>インプ向上 / CVR向上</CardTitle>
+            <CardDescription>公開済みPR返信があるactive案件の記録。親投稿の表示は返信の表示やクリックではありません。期間・成果帰属が一致しない集計から全体CVRを推定しません。</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="親投稿インプ（観測分）" value={formatCount(funnel.parentImpressions.observedSum)} hint={`記録 ${funnel.parentImpressions.known}/${funnel.parentImpressions.total} 件・公開時点の累積`} />
+            <Stat label="PR返信インプ（観測分）" value={formatCount(funnel.replyImpressions.observedSum)} hint={`記録 ${funnel.replyImpressions.known}/${funnel.replyImpressions.total} 件`} />
+            <Stat label="クリック（観測分）" value={formatCount(funnel.clicks.observedSum)} hint={`記録 ${funnel.clicks.known}/${funnel.clicks.total} 件`} />
+            <Stat label="成果（観測分）" value={formatCount(funnel.conversions.observedSum)} hint={`記録 ${funnel.conversions.known}/${funnel.conversions.total} 件`} />
+          </CardContent>
+        </Card>
         {offers.length === 0 ? (
           <Card><CardContent className="text-sm text-muted-foreground">ASP案件はまだありません。</CardContent></Card>
         ) : (
@@ -532,11 +547,16 @@ export default async function MonetizationPage() {
 
                   <div className="grid grid-cols-4 gap-2 rounded-md bg-muted/30 p-3 text-center">
                     <div><p className="text-lg font-semibold tabular-nums">{offer.performance?.published_replies ?? 0}</p><p className="text-[11px] text-muted-foreground">PR返信</p></div>
-                    <div><p className="text-lg font-semibold tabular-nums">{offer.performance?.clicks ?? 0}</p><p className="text-[11px] text-muted-foreground">クリック</p></div>
-                    <div><p className="text-lg font-semibold tabular-nums">{offer.performance?.conversions ?? 0}</p><p className="text-[11px] text-muted-foreground">成果</p></div>
+                    <div><p className="text-lg font-semibold tabular-nums">{formatCount(offer.performance?.clicks)}</p><p className="text-[11px] text-muted-foreground">クリック</p></div>
+                    <div><p className="text-lg font-semibold tabular-nums">{formatCount(offer.performance?.conversions)}</p><p className="text-[11px] text-muted-foreground">成果</p></div>
                     <div><p className="text-lg font-semibold tabular-nums">{formatRevenue(offer.performance?.revenue)}</p><p className="text-[11px] text-muted-foreground">売上</p></div>
                   </div>
 
+                  <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+                    <span>親投稿表示 {formatCount(offer.performance?.parent_post_impressions)} / PR返信表示 {formatCount(offer.performance?.reply_impressions)}</span>
+                    <span>成果÷クリック（参考） {formatRatio(offer.performance?.conversions, offer.performance?.clicks)}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">参考比率は報告期間・帰属の一致を保証しません。未取得の値をゼロとは扱いません。</p>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>
                       対象: {offer.allowedAccountIds?.length ? `${offer.allowedAccountIds.length}アカウント` : "全アカウント"}
