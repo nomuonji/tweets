@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listStrategyPreparations } from "@/lib/services/strategy-preparation-service";
+import { getStrategyPriorityAudit, listStrategyPreparations } from "@/lib/services/strategy-preparation-service";
 import type { StrategyStage } from "@/lib/strategy-preparation";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,8 @@ const axes = { reach: "インプ", conversion: "CVR", both: "インプ × CVR" }
 const evidenceLabels = { own_baseline: "自アカウント", market_transaction: "市場取引", competitor_reach: "競合集客", competitor_monetization: "競合収益化", counterevidence: "反証", offer_permission: "掲載条件" } as const;
 
 export default async function StrategyPreparationPage({ searchParams }: { searchParams: { cursor?: string } }) {
-  const { items, nextCursor } = await listStrategyPreparations({ limit: 30, cursor: searchParams.cursor });
+  const [{items,nextCursor}, priority] = await Promise.all([listStrategyPreparations({ limit:30, cursor:searchParams.cursor }),getStrategyPriorityAudit()]);
+  const rankById = new Map(priority.rows.map(r=>[r.id,r]));
   return (
     <main className="mx-auto max-w-6xl space-y-6">
       <header className="space-y-2">
@@ -19,6 +20,36 @@ export default async function StrategyPreparationPage({ searchParams }: { search
         <p className="max-w-3xl text-sm leading-6 text-muted-foreground">市場・読者・キャラクター・投稿・商材の戦略仮説を、勝機を判断できるまで蓄積する。ここから本番への自動反映は行わない。レビュー申請も採用・公開の許可ではない。</p>
         <p className="text-sm text-muted-foreground">研究中 {items.filter(x => x.stage === "researching").length} · 保留 {items.filter(x => x.stage === "hold").length} · レビュー申請 {items.filter(x => x.stage === "review_requested").length} · 不採用 {items.filter(x => x.stage === "rejected").length}（表示中）</p>
       </header>
+      <section className="space-y-3 rounded-xl border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-semibold">施策の研究優先順位</h2>
+          <p className="text-xs text-muted-foreground">{priority.updatedAt ? new Date(priority.updatedAt).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}) : "未更新"} · {priority.recordCount}候補</p>
+        </div>
+        <p className="text-sm text-muted-foreground">採用・実行順ではなく、次に研究する順番。利益は実測のみ。</p>
+        {(!priority.current || !priority.active) && <div role="status" className="rounded-md border border-warning/40 p-3 text-sm">
+          <strong>優先順位の再評価が必要</strong>
+          <ul className="mt-1 list-disc pl-5">{priority.issues.map((issue,i)=><li key={i}>{issue}</li>)}{!priority.active&&<li>順位表が未設定または停止中</li>}</ul>
+        </div>}
+        <ol className="space-y-3">
+          {priority.rows.map((r,i)=><li key={r.id+"-"+i} className="rounded-md border border-border p-3">
+            <div className="flex gap-3">
+              <span className="text-xl font-semibold tabular-nums">{r.rank}</span>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-medium">{r.title}</h3>
+                <p className="text-xs text-muted-foreground">{r.axis} · {r.priority} · {r.state==="current"?"研究版一致":r.state==="stale"?"旧研究版の順位":"候補不明"} · rev.{r.recordRevision}</p>
+                <p className="mt-2 whitespace-pre-wrap text-sm">{r.why}</p>
+                <dl className="mt-2 space-y-1 text-sm">
+                  <div><dt className="inline font-medium">次の調査: </dt><dd className="inline">{r.next}</dd></div>
+                  <div><dt className="inline font-medium">再評価条件: </dt><dd className="inline">{r.condition}</dd></div>
+                  <div><dt className="inline font-medium">収益: </dt><dd className="inline">{r.revenue==="unknown"?"未確認":r.revenue}</dd></div>
+                  <div><dt className="inline font-medium">証拠・費用: </dt><dd className="inline">{r.evidence} / {r.cost}</dd></div>
+                </dl>
+              </div>
+            </div>
+          </li>)}
+        </ol>
+        {priority.unranked.length>0&&<div className="text-sm"><h3 className="font-medium">未評価の候補</h3><ul className="mt-1 list-disc pl-5">{priority.unranked.map(r=><li key={r.id}>{r.title??r.id}</li>)}</ul></div>}
+      </section>
       {items.length === 0 && <p className="rounded-lg border border-border p-6 text-sm text-muted-foreground">準備記録はまだありません。MCPの save_strategy_preparation で調査結果を登録できます。</p>}
       <section className="grid gap-4">
         {items.map(item => (
@@ -27,6 +58,7 @@ export default async function StrategyPreparationPage({ searchParams }: { search
               <div>
                 <p className="text-xs text-muted-foreground">{item.account_id} · 基準 v{item.baseline_character_version} · rev.{item.revision}</p>
                 <h2 className="mt-1 text-lg font-semibold">{item.title}</h2>
+                <p className="text-xs text-muted-foreground">{rankById.get(item.id)?.state==="current" ? "研究順位 "+rankById.get(item.id)?.rank : "優先順位の再評価待ち"}</p>
               </div>
               <span className="rounded-full border border-border px-3 py-1 text-xs">{stages[item.stage]} / {axes[item.axis]}</span>
             </div>

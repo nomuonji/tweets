@@ -25,6 +25,12 @@ on:
       - "scripts/consume-buzz-packets.ts"
       - ".github/workflows/buzz-harness-relay.yml"
       - "src/lib/mcp/server.ts"
+      - "src/lib/strategy-preparation.ts"
+      - "src/lib/strategy-priority.ts"
+      - "src/lib/services/strategy-preparation-service.ts"
+      - "src/lib/services/project-context-service.ts"
+      - "src/app/strategy-preparation/page.tsx"
+      - "scripts/test-strategy-preparation.ts"
       - "scripts/test-buzz-harness.ts"
       - "scripts/test-blind-discovery.ts"
       - "scripts/sync-blind-external.ts"
@@ -48,6 +54,12 @@ on:
       - "src/lib/services/buzz-harness-service.ts"
       - "src/lib/services/draft-service.ts"
       - "src/lib/mcp/server.ts"
+      - "src/lib/strategy-preparation.ts"
+      - "src/lib/strategy-priority.ts"
+      - "src/lib/services/strategy-preparation-service.ts"
+      - "src/lib/services/project-context-service.ts"
+      - "src/app/strategy-preparation/page.tsx"
+      - "scripts/test-strategy-preparation.ts"
       - "scripts/test-buzz-harness.ts"
       - "scripts/consume-buzz-packets.ts"
       - ".github/workflows/buzz-harness-relay.yml"
@@ -70,5 +82,9 @@ jobs:
         run: npm run test:buzz-harness
       - name: Verify bounded research source selection and immutable receipts
         run: npx tsx scripts/test-buzz-replenishment-evidence.ts
+      - name: Affiliate measurement regression tests
+        run: npm run test:affiliate-tracking
+      - name: Strategy preparation and priority integrity tests
+        run: npm run test:strategy-preparation
       - name: TypeScript check
         run: npx tsc --noEmit
