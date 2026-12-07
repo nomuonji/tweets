@@ -1,3 +1,4 @@
+import { reachEvidence } from "@/lib/reach-evidence";
 import type {
   DraftDoc,
   ExemplaryPost,
@@ -140,13 +141,9 @@ character sheet and use the source only for an abstract writing technique.
         const medianExposure = measuredPatternAnalysis.accountMedianImpressions ?? 0;
         const medianRate = measuredPatternAnalysis.accountMedianEngagementRate;
         const fmt = (value: number) => `${(value * 100).toFixed(2)}%`;
-        const reliable = measuredPatternAnalysis.patterns
-          .filter((stat) => stat.count >= 3 && typeof stat.medianImpressions === "number" && Number.isFinite(stat.medianImpressions))
-          .sort((a, b) => (b.medianImpressions ?? -1) - (a.medianImpressions ?? -1));
-        const top = reliable.slice(0, 3);
-        const worst = [...reliable].sort(
-          (a, b) => (a.medianImpressions ?? -1) - (b.medianImpressions ?? -1),
-        ).slice(0, 2);
+        const evidence = reachEvidence(measuredPatternAnalysis.patterns);
+        const top = evidence.preferred;
+        const worst = evidence.deprioritized;
         const lines = [
           `\n[This Account's Age-Normalized Pattern Performance]`,
           `Measurement window: ${windowLabel}`,
@@ -174,7 +171,7 @@ character sheet and use the source only for an abstract writing technique.
           );
         }
         lines.push(
-          "Treat exposure as the primary reach signal and engagement rate as a separate post-exposure signal. Do not infer causality from these correlations.\n",
+          "Treat exposure as the primary reach signal and engagement rate as a separate post-exposure signal. Fewer than five observations per pattern are exploratory only. Patterns are descriptive regex buckets; inspect actual texts and do not infer causality. If no clear comparison exists, do not claim winners or losers.\n",
         );
         return lines.join("\n");
       })()
