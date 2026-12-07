@@ -1,6 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion, belongsToCharacterVersion } from "@/lib/character-version";
 import { extractPattern } from "@/lib/pattern";
+import { reachEvidence } from "@/lib/reach-evidence";
 import type {
   AccountDoc,
   DraftDoc,
@@ -77,6 +78,7 @@ export type GenerationBrief = {
     count: number;
     medianImpressions: number;
     medianEngagementRate: number;
+    reachEvidence: "preferred" | "deprioritized" | "supported" | "exploratory";
   }>;
   avoid: { recentPosts: string[]; openDrafts: string[] };
   rules: string[];
@@ -256,15 +258,15 @@ export async function buildGenerationBrief(
     )
       ? patternStats
       : null;
-  const patterns = [...(measuredPatternStats?.patterns ?? [])]
+  const evidence = reachEvidence(measuredPatternStats?.patterns ?? []);
+  const preferred = new Set(evidence.preferred.map(p => p.structure));
+  const deprioritized = new Set(evidence.deprioritized.map(p => p.structure));
+  const supported = new Set(evidence.supported.map(p => p.structure));
+  const patterns: GenerationBrief["patterns"] = [...evidence.supported, ...evidence.exploratory]
     .filter(
       (stat) =>
         typeof stat.medianImpressions === "number" &&
         Number.isFinite(stat.medianImpressions),
-    )
-    .sort(
-      (a, b) =>
-        (b.medianImpressions ?? -1) - (a.medianImpressions ?? -1),
     )
     .slice(0, 8)
     .map((stat) => ({
@@ -272,6 +274,7 @@ export async function buildGenerationBrief(
       count: stat.count,
       medianImpressions: stat.medianImpressions as number,
       medianEngagementRate: stat.medianEngagementRate,
+      reachEvidence: preferred.has(stat.structure) ? "preferred" : deprioritized.has(stat.structure) ? "deprioritized" : supported.has(stat.structure) ? "supported" : "exploratory",
     }));
 
   const external = sampleExternal(externalPosts, EXTERNAL_LIMIT)
@@ -296,7 +299,8 @@ export async function buildGenerationBrief(
 
   const rules = [
     `Write exactly ${count} drafts. Submit them in one create_drafts call.`,
-    "Decide the 型 (structure) for each draft first, and make every draft use a different 型.",
+    "Choose the structure and concrete reader reward first. Prefer supported higher-reach patterns when the topic genuinely fits; use distinct situations, not forced distinct structures. Keep exploratory concepts in the account’s existing exploration allocation.",
+    "Patterns are descriptive same-cohort regex categories, not causal mechanisms. A pattern with fewer than five observations is exploratory only. Compare actual texts before extrapolating; a question mark anywhere is classified as a question by the legacy heuristic.",
     "Every draft needs a different opening line. Never start two drafts the same way.",
     "One claim per draft. Do not merge two ideas into one post.",
     "Before using an external post, compare its actual text with this account’s character sheet, intended reader and subject. Reject off-topic results even when metrics are high; searchKeyword is retrieval provenance, not proof of relevance.",
@@ -307,7 +311,7 @@ export async function buildGenerationBrief(
     "Run a final content-quality check before saving. The agent may create drafts only; it must never publish them.",
     `Length: ${account.minPostLength ?? "no minimum"}–${account.maxPostLength ?? "platform limit"} characters.`,
     "Attach provenance to each draft: tipIds you followed, externalPostIds you drew on, and a one-line rationale.",
-    "Set provenance.structure to the 型 you chose. pattern.structure is a regex guess and collapses distinct 型 into the same bucket, so analysis relies on your label.",
+    "Set provenance.structure to the actual intended structure for future review. Current aggregate analysis uses regex buckets, not this author label; inspect the actual post text before treating the bucket as a mechanism.",
     "Do not repeat the content or phrasing of recentPosts / openDrafts.",
   ];
 
