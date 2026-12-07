@@ -1,0 +1,68 @@
+import Link from "next/link";
+import { listStrategyPreparations } from "@/lib/services/strategy-preparation-service";
+import type { StrategyStage } from "@/lib/strategy-preparation";
+
+export const dynamic = "force-dynamic";
+const stages: Record<StrategyStage, string> = {
+  researching: "研究中", hold: "保留", review_requested: "レビュー申請", rejected: "不採用",
+};
+const axes = { reach: "インプ", conversion: "CVR", both: "インプ × CVR" } as const;
+const evidenceLabels = { own_baseline: "自アカウント", market_transaction: "市場取引", competitor_reach: "競合集客", competitor_monetization: "競合収益化", counterevidence: "反証", offer_permission: "掲載条件" } as const;
+
+export default async function StrategyPreparationPage({ searchParams }: { searchParams: { cursor?: string } }) {
+  const { items, nextCursor } = await listStrategyPreparations({ limit: 30, cursor: searchParams.cursor });
+  return (
+    <main className="mx-auto max-w-6xl space-y-6">
+      <header className="space-y-2">
+        <p className="text-xs font-semibold tracking-widest text-primary">RESEARCH / PREPARATION</p>
+        <h1 className="text-2xl font-bold">改善準備プール</h1>
+        <p className="max-w-3xl text-sm leading-6 text-muted-foreground">市場・読者・キャラクター・投稿・商材の戦略仮説を、勝機を判断できるまで蓄積する。ここから本番への自動反映は行わない。レビュー申請も採用・公開の許可ではない。</p>
+        <p className="text-sm text-muted-foreground">研究中 {items.filter(x => x.stage === "researching").length} · 保留 {items.filter(x => x.stage === "hold").length} · レビュー申請 {items.filter(x => x.stage === "review_requested").length} · 不採用 {items.filter(x => x.stage === "rejected").length}（表示中）</p>
+      </header>
+      {items.length === 0 && <p className="rounded-lg border border-border p-6 text-sm text-muted-foreground">準備記録はまだありません。MCPの save_strategy_preparation で調査結果を登録できます。</p>}
+      <section className="grid gap-4">
+        {items.map(item => (
+          <article key={item.id} className="space-y-4 rounded-xl border border-border bg-surface p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="text-xs text-muted-foreground">{item.account_id} · 基準 v{item.baseline_character_version} · rev.{item.revision}</p>
+                <h2 className="mt-1 text-lg font-semibold">{item.title}</h2>
+              </div>
+              <span className="rounded-full border border-border px-3 py-1 text-xs">{stages[item.stage]} / {axes[item.axis]}</span>
+            </div>
+            <p className="whitespace-pre-wrap text-sm">{item.problem}</p>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-border p-3">
+                <h3 className="text-sm font-medium">未解決の研究</h3>
+                {item.open_questions.length ? <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">{item.open_questions.map((q, i) => <li key={i}>{q}</li>)}</ul> : <p className="mt-2 text-sm text-muted-foreground">明示された未解決課題なし</p>}
+                <p className="mt-3 text-sm font-medium">次の調査</p><p className="mt-1 whitespace-pre-wrap text-sm">{item.next_research}</p>
+              </div>
+              <div className="rounded-lg border border-border p-3">
+                <h3 className="text-sm font-medium">レビュー前の不足項目</h3>
+                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{item.review_gaps.join(" / ") || "形式上の不足なし。勝機・採用は別途判断。"}</p>
+                <p className="mt-3 text-sm font-medium">判断根拠</p><p className="mt-1 whitespace-pre-wrap text-sm">{item.decision_reason || "未判定"}</p>
+              </div>
+            </div>
+            <details className="border-t border-border pt-3">
+              <summary className="cursor-pointer text-sm font-medium">戦略設計・代替案・採算・検証条件</summary>
+              <dl className="mt-3 grid gap-3 text-sm md:grid-cols-2">
+                {([["現行基準", item.baseline], ["市場", item.market], ["読者", item.audience], ["人格", item.persona], ["投稿", item.content], ["商材", item.offer], ["購買機序", item.purchase_mechanism], ["競争優位", item.edge], ["採算", item.economics], ["リスク", item.risk], ["試験変更", item.test.change], ["指標", item.test.metric], ["標本", item.test.sample], ["成功", item.test.success], ["失敗", item.test.failure], ["撤退", item.test.rollback]]).map(([label, value]) => <div key={label}><dt className="font-medium">{label}</dt><dd className="mt-1 whitespace-pre-wrap text-muted-foreground">{value || "未調査"}</dd></div>)}
+              </dl>
+              <ul className="mt-4 space-y-2 text-sm">{item.alternatives.map((alt, i) => <li key={i} className="rounded-md border border-border p-3"><strong>{alt.label}{alt.is_control ? "（対照）" : ""}</strong><p className="mt-1 whitespace-pre-wrap text-muted-foreground">{alt.comparison}</p></li>)}</ul>
+            </details>
+            <details className="border-t border-border pt-3">
+              <summary className="cursor-pointer text-sm font-medium">証拠と反証（{item.evidence.length}件）</summary>
+              <ul className="mt-3 space-y-3">{item.evidence.map((ev, i) => <li key={i} className="rounded-md border border-border p-3 text-sm">
+                <p className="text-xs font-medium text-muted-foreground">{evidenceLabels[ev.kind]} · {ev.quality} · {ev.verdict} · {ev.observed_at}</p>
+                <p className="mt-1 whitespace-pre-wrap">{ev.observation}</p>
+                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">限界: {ev.limitation}</p>
+                <p className="mt-1 break-all text-xs text-muted-foreground">{ev.ref}</p>
+              </li>)}</ul>
+            </details>
+          </article>
+        ))}
+      </section>
+      <nav className="flex gap-4 text-sm text-primary">{searchParams.cursor && <Link href="/strategy-preparation">先頭へ</Link>}{nextCursor && <Link href={`/strategy-preparation?cursor=${encodeURIComponent(nextCursor)}`}>次の30件</Link>}</nav>
+    </main>
+  );
+}
