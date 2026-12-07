@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion } from "@/lib/character-version";
+import { STRATEGY_PRIORITY_KEY, auditStrategyPriority, type PriorityRecord } from "@/lib/strategy-priority";
+import { getProjectContext } from "@/lib/services/project-context-service";
 import {
   STRATEGY_POOL_COLLECTION, STRATEGY_STAGES, EVIDENCE_KINDS,
   strategyReviewGaps, assertStrategyStage, type StrategyRecord,
@@ -9,8 +11,10 @@ import {
 const line = z.string().trim().max(5000);
 const required = line.min(1);
 export const strategyId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
+// Existing account document IDs may contain dots (e.g. threads_jellyfish.1619959).
+export const strategyAccountId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$/);
 export const strategyInput = z.object({
-  title: required.max(300), account_id: strategyId,
+  title: required.max(300), account_id: strategyAccountId,
   baseline_character_version: z.number().int().min(1),
   axis: z.enum(["reach", "conversion", "both"]),
   stage: z.enum(STRATEGY_STAGES),
@@ -53,6 +57,16 @@ export async function listStrategyPreparations({ limit = 50, cursor }: { limit?:
     items: docs.map(doc => decorate({ ...doc.data(), id: doc.id } as StrategyRecord)),
     nextCursor: snap.docs.length > limit ? docs[docs.length - 1].id : null,
   };
+}
+/** Read all candidate identifiers and revisions, not full evidence bodies. */
+export async function getStrategyPriorityAudit() {
+  const [contextResult, records] = await Promise.all([
+    getProjectContext(STRATEGY_PRIORITY_KEY),
+    pool().select("title","revision","stage","axis").get(),
+  ]);
+  const context = contextResult.context;
+  const audit = auditStrategyPriority(context?.metadata?.ranking,records.docs.map(doc=>({...doc.data(),id:doc.id}) as PriorityRecord));
+  return {...audit, contextRevision:context?.revision??null, updatedAt:context?.updated_at??null, active:context?.status==="active", deployment_authorized:false as const};
 }
 /** Only writes preparation records and their history. No account/offer/scheduler mutation. */
 export async function saveStrategyPreparation(id: string, expectedRevision: number, input: unknown) {
