@@ -22,6 +22,8 @@ export const strategyInput = z.object({
     observed_at: z.string().refine(v => Number.isFinite(Date.parse(v)), "Invalid evidence date"),
     quality: z.enum(["observed", "reported", "inferred", "unknown"]),
     observation: required, limitation: required,
+    verdict: z.enum(["supports", "contradicts", "inconclusive"]),
+    baseline_character_version: z.number().int().min(1).optional(),
   }).strict()).max(80),
   open_questions: z.array(required).max(50), next_research: required,
   test: z.object({ change: line, metric: line, sample: line, success: line, failure: line, rollback: line }).strict(),
