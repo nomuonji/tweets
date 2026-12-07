@@ -1,6 +1,8 @@
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import type { ProjectContextDoc } from "@/lib/types";
+import { STRATEGY_PRIORITY_KEY, assertStrategyPriority, type PriorityRecord } from "@/lib/strategy-priority";
+import { STRATEGY_POOL_COLLECTION } from "@/lib/strategy-preparation";
 
 export const DEFAULT_AFFILIATE_CONTEXT_KEY = "affiliate_product_discovery_v1";
 export const AFFILIATE_DISTRIBUTION_CONTEXT_KEY = "affiliate_distribution_v1";
@@ -113,6 +115,12 @@ export async function updateProjectContext(
       throw new Error("Project context status must be active or inactive.");
     }
 
+    if (key === STRATEGY_PRIORITY_KEY) {
+      const pool = await transaction.get(adminDb.collection(STRATEGY_POOL_COLLECTION).select("revision", "stage", "axis"));
+      const records = pool.docs.map(doc => ({...doc.data(), id:doc.id}) as PriorityRecord);
+      assertStrategyPriority(next.metadata?.ranking, records);
+      if (existing && snap.exists) transaction.set(ref.collection("revisions").doc(String(currentRevision)), existing);
+    }
     transaction.set(ref, next);
     return next;
   });
