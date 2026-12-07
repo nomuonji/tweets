@@ -82,6 +82,8 @@ jobs:
         run: npm run test:buzz-harness
       - name: Verify bounded research source selection and immutable receipts
         run: npx tsx scripts/test-buzz-replenishment-evidence.ts
+      - name: Affiliate measurement regression tests
+        run: npm run test:affiliate-tracking
       - name: Strategy preparation and priority integrity tests
         run: npm run test:strategy-preparation
       - name: TypeScript check
