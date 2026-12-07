@@ -30,3 +30,22 @@ assert.throws(() => assertStrategyStage({...base,stage:"review_requested",eviden
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="market_transaction"?{...x,verdict:"inconclusive"}:x)}), /market_transaction/);
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",baseline_character_version:2}), /own_baseline/);
 console.log("Strategy preparation: 15 assertions passed");
+
+import { auditStrategyPriority, assertStrategyPriority, type PriorityEntry } from "../src/lib/strategy-priority";
+const records = [{id:"a",revision:2,stage:"researching",axis:"reach"},{id:"b",revision:3,stage:"hold",axis:"both"}];
+const entry = (r: typeof records[number], rank: number): PriorityEntry => ({rank,id:r.id,recordRevision:r.revision,stage:r.stage,axis:r.axis,priority:"high",why:"reason",next:"next",revenue:"unknown",evidence:"evidence",cost:"low",condition:"condition"});
+const ranking=records.map((r,i)=>entry(r,i+1));
+assert.equal(auditStrategyPriority(ranking,records).current,true);
+assert.equal(auditStrategyPriority([...ranking].reverse(),records).current,true);
+assert.equal(auditStrategyPriority([ranking[0]],records).unranked[0].id,"b");
+assert.throws(()=>assertStrategyPriority([ranking[0]],records),/未評価/);
+assert.throws(()=>assertStrategyPriority([ranking[0],{...ranking[0],rank:2}],records),/重複/);
+assert.throws(()=>assertStrategyPriority([ranking[0],{...ranking[1],rank:3}],records),/連番/);
+assert.throws(()=>assertStrategyPriority([ranking[0],{...ranking[1],recordRevision:2}],records),/stale/);
+assert.throws(()=>assertStrategyPriority(ranking,[...records,{id:"c",revision:1,stage:"researching",axis:"reach"}]),/未評価/);
+assert.throws(()=>assertStrategyPriority(ranking,[records[0]]),/missing/);
+assert.throws(()=>assertStrategyPriority([ranking[0],{...ranking[1],why:""}],records),/形式/);
+assert.throws(()=>assertStrategyPriority([ranking[0],{...ranking[1],stage:"researching"}],records),/stale/);
+assert.throws(()=>assertStrategyPriority(undefined,[]),/形式/);
+assert.equal(auditStrategyPriority([],[]).current,true);
+console.log("Priority integrity: 13 assertions passed");
