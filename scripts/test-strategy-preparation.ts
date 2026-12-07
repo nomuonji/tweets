@@ -8,7 +8,7 @@ const base: StrategyPreparation = {
   content: "Short reading diagnostics", offer: "Verified textbook", purchase_mechanism: "Explicit need for practice",
   edge: "Verified source and worked example", economics: "Margin and target net proceeds",
   risk: "Identity dilution", alternatives: [{label:"Keep", comparison:"Existing role", is_control:true},{label:"Test",comparison:"Different topic sourcing",is_control:false}],
-  evidence: EVIDENCE_KINDS.map(kind => ({kind, ref:"record:"+kind, observed_at:"2026-12-08", quality:"observed", observation:"Specific observation", limitation:"Scope limited to sample"})),
+  evidence: EVIDENCE_KINDS.map(kind => ({kind, ref:"record:"+kind, observed_at:"2026-12-08", quality:"observed", verdict: kind==="counterevidence"?"contradicts":"supports", baseline_character_version:1, observation:"Specific observation", limitation:"Scope limited to sample"})),
   open_questions: [], next_research: "Review data",
   test: {change:"One content variable",metric:"Matched 72h and attributed CV",sample:"20 each",success:"Median +20%, CV tracked",failure:"No improvement",rollback:"Restore former editorial mix"},
   decision_reason:"Evidence supports limited trial, not deployment",
@@ -26,4 +26,7 @@ assert.throws(() => assertStrategyStage({...base,stage:"review_requested",econom
 assert.throws(() => assertStrategyStage({...base,stage:"hold",decision_reason:""}), /reason/);
 assert.throws(() => assertStrategyStage({...base,stage:"active" as never}), /Invalid/);
 assert.doesNotThrow(() => assertStrategyStage({...base,axis:"reach",stage:"review_requested",offer:"",purchase_mechanism:"",economics:"",evidence:base.evidence.filter(x=>["own_baseline","competitor_reach","counterevidence"].includes(x.kind))}));
-console.log("Strategy preparation: 12 assertions passed");
+assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="offer_permission"?{...x,verdict:"contradicts"}:x)}), /offer_permission/);
+assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="market_transaction"?{...x,verdict:"inconclusive"}:x)}), /market_transaction/);
+assert.throws(() => assertStrategyStage({...base,stage:"review_requested",baseline_character_version:2}), /own_baseline/);
+console.log("Strategy preparation: 15 assertions passed");
