@@ -1,3 +1,4 @@
+import { reachEvidence } from "@/lib/reach-evidence";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
@@ -151,5 +152,23 @@ assert.equal(withBreakout.accountMedianImpressions, 25);
 assert.equal(withBreakout.patterns[0].maxExposureLift, 12);
 assert.equal(withBreakout.patterns[0].medianExposureLift, 1);
 assert.equal(withBreakout.patterns[0].outliersAtLeast3x, 1);
+
+
+const reachPatterns = [
+  {structure:"short",count:4,medianImpressions:957},
+  {structure:"line",count:4,medianImpressions:770},
+  {structure:"contrast",count:9,medianImpressions:422},
+  {structure:"question",count:14,medianImpressions:208},
+];
+const reach = reachEvidence(reachPatterns);
+assert.deepEqual(reach.preferred.map(p=>p.structure),["contrast"]);
+assert.deepEqual(reach.deprioritized.map(p=>p.structure),["question"]);
+assert.deepEqual(reach.exploratory.map(p=>p.structure),["short","line"]);
+assert.deepEqual(reachEvidence([reachPatterns[2]]).preferred,[]);
+assert.deepEqual(reachEvidence([reachPatterns[2],{...reachPatterns[3],medianImpressions:422}]).deprioritized,[]);
+assert.deepEqual(reachEvidence([{structure:"unknown",count:10,medianImpressions:null},{structure:"zero",count:5,medianImpressions:0}]).supported,[]);
+const tie = reachEvidence([{structure:"a",count:5,medianImpressions:200},{structure:"b",count:8,medianImpressions:200},{structure:"c",count:7,medianImpressions:20}]);
+assert.deepEqual(tie.preferred.map(p=>p.structure),["a","b"]);
+assert.deepEqual(tie.deprioritized.map(p=>p.structure),["c"]);
 
 console.log("Performance-learning tests passed.");
