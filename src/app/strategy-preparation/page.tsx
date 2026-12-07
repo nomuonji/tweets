@@ -53,7 +53,7 @@ export default async function StrategyPreparationPage({ searchParams }: { search
             <details className="border-t border-border pt-3">
               <summary className="cursor-pointer text-sm font-medium">証拠と反証（{item.evidence.length}件）</summary>
               <ul className="mt-3 space-y-3">{item.evidence.map((ev, i) => <li key={i} className="rounded-md border border-border p-3 text-sm">
-                <p className="text-xs font-medium text-muted-foreground">{evidenceLabels[ev.kind]} · {ev.quality} · {ev.observed_at}</p>
+                <p className="text-xs font-medium text-muted-foreground">{evidenceLabels[ev.kind]} · {ev.quality} · {ev.verdict} · {ev.observed_at}</p>
                 <p className="mt-1 whitespace-pre-wrap">{ev.observation}</p>
                 <p className="mt-1 whitespace-pre-wrap text-muted-foreground">限界: {ev.limitation}</p>
                 <p className="mt-1 break-all text-xs text-muted-foreground">{ev.ref}</p>
