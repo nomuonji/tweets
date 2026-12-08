@@ -7,6 +7,16 @@ export const STRATEGY_STAGES = ["researching", "hold", "review_requested", "reje
 export const EVIDENCE_KINDS = ["own_baseline", "market_transaction", "competitor_reach", "competitor_monetization", "counterevidence", "offer_permission"] as const;
 export type StrategyStage = typeof STRATEGY_STAGES[number];
 export type EvidenceKind = typeof EVIDENCE_KINDS[number];
+/** Basis is the scope of the source, not the agent's opinion of the hypothesis.
+ * Legacy evidence remains researchable but cannot qualify for review without source re-check.
+ */
+export const EVIDENCE_BASES = ["own_measurement","paid_transaction","buyer_testimony","reach_measurement","commercial_model_with_sales","counterexample","permission_record","price_listing","market_indicator","platform_mechanism","unverified"] as const;
+export type EvidenceBasis = typeof EVIDENCE_BASES[number];
+const QUALIFYING_BASES: Record<EvidenceKind, readonly EvidenceBasis[]> = {
+  own_baseline:["own_measurement"], market_transaction:["paid_transaction","buyer_testimony"],
+  competitor_reach:["reach_measurement"], competitor_monetization:["commercial_model_with_sales"],
+  counterevidence:["counterexample"], offer_permission:["permission_record"],
+};
 export type StrategyEvidence = {
   kind: EvidenceKind;
   ref: string;
@@ -16,6 +26,10 @@ export type StrategyEvidence = {
   limitation: string;
   verdict: "supports" | "contradicts" | "inconclusive";
   baseline_character_version?: number;
+  basis?: EvidenceBasis;
+  subject?: string;
+  source_checked_at?: string;
+  source_check?: string;
 };
 export type StrategyPreparation = {
   title: string;
@@ -68,15 +82,29 @@ export function strategyReviewGaps(record: StrategyPreparation): string[] {
   if (!record.alternatives.some(a => !a.is_control && meaningful(a.comparison))) gaps.push("比較する代替案");
   const kinds: EvidenceKind[] = ["own_baseline", "competitor_reach", "counterevidence"];
   if (record.axis !== "reach") kinds.push("market_transaction", "competitor_monetization", "offer_permission");
+  const qualifies = (e: StrategyEvidence, kind: EvidenceKind) =>
+    e.kind === kind && e.basis !== undefined && QUALIFYING_BASES[kind].includes(e.basis) &&
+    (e.quality === "observed" || (kind !== "own_baseline" && kind !== "offer_permission" && e.quality === "reported")) &&
+    (kind === "counterevidence" ? e.verdict === "contradicts" : e.verdict === "supports") &&
+    (kind !== "own_baseline" || e.baseline_character_version === record.baseline_character_version) &&
+    meaningful(e.ref) && meaningful(e.observation) && meaningful(e.limitation) &&
+    meaningful(e.subject ?? "") && meaningful(e.source_check ?? "") &&
+    Number.isFinite(Date.parse(e.observed_at)) && Number.isFinite(Date.parse(e.source_checked_at ?? "")) &&
+    Date.parse(e.source_checked_at!) >= Date.parse(e.observed_at);
   for (const kind of kinds) {
-    const accepted = record.evidence.some(e =>
-      e.kind === kind && (e.quality === "observed" || (kind !== "own_baseline" && kind !== "offer_permission" && e.quality === "reported")) &&
-      (kind === "counterevidence" ? e.verdict !== "inconclusive" && (e.verdict === "supports" || e.verdict === "contradicts") : e.verdict === "supports") &&
-      (kind !== "own_baseline" || e.baseline_character_version === record.baseline_character_version) &&
-      meaningful(e.ref) && meaningful(e.observation) && meaningful(e.limitation) &&
-      Number.isFinite(Date.parse(e.observed_at)),
-    );
-    if (!accepted) gaps.push("証拠: " + kind);
+    if (!record.evidence.some(e=>qualifies(e,kind))) gaps.push("証拠: " + kind);
+  }
+  if (record.axis !== "reach") {
+    const reach = record.evidence.filter(e=>qualifies(e,"competitor_reach"));
+    const monetization = record.evidence.filter(e=>qualifies(e,"competitor_monetization"));
+    if (!reach.some(r=>monetization.some(m=>m.subject===r.subject))) gaps.push("同一競合の集客と販売の接続");
+    const permissions = record.evidence.filter(e=>qualifies(e,"offer_permission"));
+    // A contradictory/unresolved permission record must be resolved by a newer source
+    // check for the very same offer + placement subject, not another offer's permission.
+    const unresolved = record.evidence.filter(e=>e.kind==="offer_permission" && e.verdict!=="supports")
+      .some(e=>!meaningful(e.subject??"") || !permissions.some(p=>p.subject===e.subject &&
+        Date.parse(p.source_checked_at!)>Date.parse(e.source_checked_at??e.observed_at)));
+    if (unresolved) gaps.push("掲載許可の反証・未確認が残存");
   }
   if (record.open_questions.length) gaps.push("未解決の研究課題");
   return gaps;
