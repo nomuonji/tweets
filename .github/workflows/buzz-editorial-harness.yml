@@ -27,6 +27,9 @@ on:
       - "src/lib/mcp/server.ts"
       - "src/lib/strategy-preparation.ts"
       - "src/lib/strategy-priority.ts"
+      - "src/lib/tactical-study.ts"
+      - "src/lib/services/tactical-study-service.ts"
+      - "scripts/test-tactical-study.ts"
       - "src/lib/services/strategy-preparation-service.ts"
       - "src/lib/services/project-context-service.ts"
       - "src/app/strategy-preparation/page.tsx"
@@ -56,6 +59,9 @@ on:
       - "src/lib/mcp/server.ts"
       - "src/lib/strategy-preparation.ts"
       - "src/lib/strategy-priority.ts"
+      - "src/lib/tactical-study.ts"
+      - "src/lib/services/tactical-study-service.ts"
+      - "scripts/test-tactical-study.ts"
       - "src/lib/services/strategy-preparation-service.ts"
       - "src/lib/services/project-context-service.ts"
       - "src/app/strategy-preparation/page.tsx"
@@ -86,5 +92,7 @@ jobs:
         run: npm run test:affiliate-tracking
       - name: Strategy preparation and priority integrity tests
         run: npm run test:strategy-preparation
+      - name: Tactical study regression tests
+        run: npm run test:tactical-study
       - name: TypeScript check
         run: npx tsc --noEmit
