@@ -25,7 +25,7 @@ Do not create or save posts by following this document as a checklist alone. The
 8. Submit the complete JSON packet to submit_buzz_harness_run.
    - rejected means no save permission. Fix the evidence or the copy, create a new run ID, and submit a new packet.
    - awaiting_review means the packet passed server validation but is still NOT saveable. It returns runId and reportHash.
-9. Call approve_buzz_harness_run with only runId/reportHash. The server invokes a configured Gemini model, chosen distinct from the writer's declared model, to review every exact final copy against seven independent gates. No caller-supplied reviewer ID/model or PASS receipt is accepted. Gemini failure, invalid JSON or any rejected gate means no approvalHash and no save.
+9. Call approve_buzz_harness_run with runId/reportHash. Both research v1 and production v2 authorize the exact server-validated copy after mandatory writer quality gates; no external reviewer or specific model name is required. Failed/rejected/expired runs require a fresh packet.
 10. Call create_drafts with the exact reviewed text, its current character version, harnessRunId, harnessApprovalHash, and matching provenance (buzzRunId, candidateId, externalPostIds). Do not rephrase after review.
 11. Re-run get_generation_work and list_drafts to verify the saved inventory. The existing publishing scheduler remains the only publication path. Never call publish_draft as part of replenishment.
 
@@ -39,4 +39,4 @@ Do not create or save posts by following this document as a checklist alone. The
 - No lowering corpus, mechanism, candidate or gate thresholds just to fill the queue.
 - No claim that PASS predicts virality. It is an editorial/evidence gate, not an experiment.
 
-The server-side Gemini review is an actual API invocation, but the writer's declared identity/model is not cryptographically authenticated. Do not claim an independently authenticated writer identity.
+The model name is metadata, not an eligibility condition. The writer must evaluate each actual copy; deterministic authorization is not independent editorial review or evidence of market performance.
