@@ -27,4 +27,20 @@ assert.equal(temporal.early.direction,"variant_higher");
 assert.equal(temporal.late.direction,"control_higher");
 assert.equal(summarizeTacticalObservations(rows.filter(r=>r.impressions===0)).overall.ratio,null);
 assert.equal(summarizeTacticalObservations([]).overall.control.median,null);
-console.log("Tactical study regression: 20 assertions passed");
+// Zero exposure is not zero reaction, and missing counters cannot be
+// counted as successful or unsuccessful content.
+const observed=p.map(x=>({...x,performance_snapshots:{"72h":{...x.performance_snapshots!["72h"]!,metrics:{...x.performance_snapshots!["72h"]!.metrics,...(x.id==="a"?{likes:0,replies:0,reposts_or_rethreads:0}:x.id==="b"?{likes:0,replies:0,reposts_or_rethreads:0}:x.id==="c"?{likes:2,replies:1,reposts_or_rethreads:0,quotes:1}:{})}}}}));
+const tracked=bindTacticalObservations(observed,"a",2,labels);
+assert.deepEqual(tracked.map(x=>x.reactions),[0,0,4,null]);
+const reactions=summarizeTacticalObservations(tracked,100,5).overall;
+assert.equal(reactions.control.reactionMeasured,1);
+assert.equal(reactions.control.reactionUnknown,1);
+assert.equal(reactions.control.zeroReactions,1);
+assert.equal(reactions.control.exposedZeroReactionRate,null);
+assert.equal(reactions.variant.exposedMeasured,2);
+assert.equal(reactions.variant.exposedZeroReactionRate,0.5);
+assert.equal(reactions.variant.zeroReactionRate,0.5);
+assert.equal(reactions.variant.reactionsPerImpression,4/220);
+assert.equal(result.overall.control.zeroReactionRate,null);
+assert.equal(result.overall.control.reactionUnknown,2);
+console.log("Tactical study regression passed");
