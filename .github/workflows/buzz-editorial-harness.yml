@@ -96,3 +96,5 @@ jobs:
         run: npm run test:tactical-study
       - name: TypeScript check
         run: npx tsc --noEmit
+      - name: Next.js lint (production build parity)
+        run: npm run lint
