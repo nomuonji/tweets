@@ -425,15 +425,24 @@ export async function getBlindDiscoveryWork(
   const now = DateTime.utc();
   const cutoff = now.minus({ days: boundedAgeDays }).toMillis();
 
-  const snapshot = await adminDb
-    .collection("external_post_observations")
-    .orderBy("fetched_at", "desc")
-    .limit(500)
-    .get();
-
-  const receipts = snapshot.docs
-    .map((doc) => ({ id: doc.id, ...doc.data() } as ExternalPostObservationDoc))
-    .filter((receipt) =>
+  // Keep the same newest-500 evidence window, but stop as soon as the
+  // requested number of distinct eligible receipts is found. Small requests
+  // no longer pay for the entire window. No extra composite index needed.
+  const base = adminDb.collection("external_post_observations")
+    .orderBy("fetched_at", "desc");
+  const latestByPost = new Map<string, ExternalPostObservationDoc>();
+  let scannedReceipts = 0;
+  let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+  const pageSize = Math.min(100, Math.max(20, boundedLimit * 2));
+  while (scannedReceipts < 500 && latestByPost.size < boundedLimit) {
+    const size = Math.min(pageSize, 500 - scannedReceipts);
+    const query = cursor ? base.startAfter(cursor) : base;
+    const snapshot = await query.limit(size).get();
+    scannedReceipts += snapshot.size;
+    for (const doc of snapshot.docs) {
+      const receipt = { id: doc.id, ...doc.data() } as ExternalPostObservationDoc;
+      if (Number.isFinite(Date.parse(receipt.fetched_at)) && Date.parse(receipt.fetched_at) < cutoff) break;
+      if (!(
       receipt.discovery_origin === "blind_discovery" &&
       receipt.source_type === "account_independent_query" &&
       receipt.collector_version === COLLECTOR_VERSION &&
@@ -443,14 +452,15 @@ export async function getBlindDiscoveryWork(
       (receipt.discovery_mode === "Top" || receipt.discovery_mode === "Latest") &&
       Number.isFinite(Date.parse(receipt.fetched_at)) &&
       Date.parse(receipt.fetched_at) >= cutoff,
-    )
-    .sort((a, b) => Date.parse(b.fetched_at) - Date.parse(a.fetched_at));
 
-  const latestByPost = new Map<string, ExternalPostObservationDoc>();
-  for (const receipt of receipts) {
-    if (!latestByPost.has(receipt.external_post_id)) {
-      latestByPost.set(receipt.external_post_id, receipt);
+      )) continue;
+      if (!latestByPost.has(receipt.external_post_id)) latestByPost.set(receipt.external_post_id, receipt);
+      if (latestByPost.size >= boundedLimit) break;
     }
+    cursor = snapshot.docs.at(-1);
+    if (!cursor || snapshot.size < size ||
+        (Number.isFinite(Date.parse(String(cursor.get("fetched_at")))) &&
+         Date.parse(String(cursor.get("fetched_at"))) < cutoff)) break;
   }
 
   const selected = Array.from(latestByPost.values()).slice(0, boundedLimit);
@@ -498,7 +508,7 @@ export async function getBlindDiscoveryWork(
 
   return {
     items,
-    scannedReceipts: snapshot.size,
+    scannedReceipts,
     asOf: now.toISO()!,
   };
 }
