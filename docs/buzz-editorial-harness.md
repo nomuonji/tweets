@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Prevent the SNS drafting process from silently skipping research, idea divergence, reader-side selection and final review. A prompt/checklist is not sufficient: the server must reject a save request without a complete evidence packet and a separate review receipt.
+Prevent the SNS drafting process from silently skipping research, idea divergence, reader-side selection and final review. A prompt/checklist is not sufficient: the server must reject a save request without a complete evidence packet and exact-copy authorization receipt.
 
 ## Runtime sequence
 
@@ -29,25 +29,18 @@ Hard requirements:
 - Live persona/inventory snapshots match.
 - Every final text has Baka Model, Idea Resonance and Social Post Quality Gate A–G PASS notes.
 - Statistic/research-first hooks are rejected.
-- Every final text receives an exact server-side reviewer hash receipt after evidence validation; reviewer PASS is not submitted by the drafting agent.
+- Every final text must match the server-validated exact-copy manifest. Length limits are checked before authorization and again on save.
 - Existing content and within-batch similarity checks pass.
 
 A successful submission creates a buzz_harness_runs/{runId} audit record with status awaiting_review. This is deliberately not saveable.
 
-### Stage 2 — server-executed blind Gemini review
+### Stage 2 — model-neutral exact-copy authorization
 
-approve_buzz_harness_run accepts only runId and reportHash. It does not accept a caller-supplied reviewer identity, model, PASS status or review notes.
+Both research v1 and production v2 use the writer's mandatory per-copy Baka/Resonance/A–G evaluations and server evidence validation. The model name is descriptive metadata, not a provider or model eligibility condition. There is no mandatory external reviewer or second model call.
 
-The server:
-- Chooses a configured Gemini model distinct from the writer's declared model.
-- Makes an actual Gemini API call. If no Gemini key/model is configured, the API is unavailable, or the response is malformed, approval fails closed.
-- Sends only target-account concept/platform, objective, exact final copy and raw reference-post text. It withholds author rationale, candidate explanations, mechanism notes and author gate notes.
-- Requires independent PASS/REJECT decisions and a specific note for each of seven checks: entry/understanding, specific core, reader reward, sharing/conversation reason, voice/naturalness, source transformation, and factual/rights/safety.
-- Reviews every exact final-copy hash in bounded batches; missing/duplicate/changed hashes or any failed gate prevent approval.
+Call approve_buzz_harness_run with runId/reportHash. The server atomically checks pending status, schema, expiry, report/packet hash, validation errors, exact per-account copy hashes and the unconsumed manifest. The receipt explicitly records independentReview=false and reviewerProvider=none. Existing rejected, failed, consumed or expired runs are not reopened. Submit a fresh packet with the current account/source state. Legacy retry arguments are accepted for compatibility, not to initiate review.
 
-Only a fully passing server review transitions the run to approved and produces an approvalHash. A rejection stores the result as review_rejected; it cannot be saved.
-
-Identity limitation: the independent Gemini call is a real server-side API invocation, but the writer's declared model is not authenticated by a credential. The reviewer is selected to differ from that declaration, but do not claim cryptographic authentication of the writer identity/model.
+This authorizes saving only; it does not prove editorial quality, independent judgment, or market success. The writer must actually evaluate the final copy, reject weak candidates and record distinct reasons.
 
 ### Stage 3 — exact-copy save
 
@@ -81,14 +74,14 @@ The audit record stores:
 - Account and character-version receipts.
 - Gate results, candidate count and corpus coverage.
 - Exact approved text hashes and source attribution.
-- Actual Gemini reviewer model, exact reviewed hashes, seven-gate findings and notes.
+- Writer quality gate validation and exact-copy authorization receipt (no independent review claim); historical independent receipts remain intact.
 - Approval hash, expiry and consumed account IDs.
 
-npm run test:buzz-harness checks acceptance and rejection cases for evidence coverage, author diversity, reaction bands, source verification, blind review identity/model, exact-copy review, statistic-first hooks and minimum divergence. The same test is included in prebuild and the dedicated GitHub Actions workflow.
+npm run test:buzz-harness checks acceptance and rejection cases for evidence coverage, author diversity, reaction bands, source verification, authorization state/hash/expiry, exact-copy manifest and length, statistic-first hooks and minimum divergence. The same test is included in prebuild and the dedicated GitHub Actions workflow.
 
 ## Known limitations
 
 - The harness validates only posts already stored in the canonical `external_posts` collection. It does not itself crawl X or authenticate that the caller read the whole source page; acquisition/sync is a separate stage. Independent Blind Discovery is implemented as a separate account-independent X search collector; it writes append-only acquisition receipts to `external_post_observations`. The Harness validates the exact receipt rather than mutable fields on `external_posts`. The collector is scheduled through GitHub Actions after merge; do not treat it as operationally verified until a successful run and receipt readback are confirmed.
-- The writer's declared identity/model is not authenticated as a credential. The reviewer is an actual server-side Gemini API call.
+- Writer model metadata is not authenticated as a credential. The server checks structural evidence and gates, not subjective editorial truth.
 - The minimum corpus and follower-relative engagement signal requirements can reject a run if the source pool is incomplete. The correct response is to collect evidence, not lower thresholds.
 - PASS is an editorial/evidence gate, not a human panel, market experiment or prediction of virality.

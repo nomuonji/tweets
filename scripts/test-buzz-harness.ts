@@ -8,6 +8,9 @@ import { hashBlindSourceText } from "@/lib/blind-discovery";
 import {
   BuzzHarnessPacketSchema,
   approvedInventoryLimit,
+  validatedAuthorizationHashes,
+  validateFinalCopyLength,
+  buzzFinalCopy,
   assembleCompactBuzzWriter,
   CompactBuzzWriterSchema,
   buzzDraftTextHash,
@@ -678,4 +681,30 @@ main();
   assert.equal(10-Math.min(6,approvedInventoryLimit(1,10)),4);
   assert.equal(10-Math.min(6,5),5);
   assert.equal(Math.max(0,5-Math.min(6,approvedInventoryLimit(2,10))),0);
+}
+
+{
+  const a = {accountId:"alpha", text:"First independent piece of final copy."};
+  const b = {accountId:"beta", text:"Another distinct exact piece of final copy."};
+  const queue = [a,b].map(item => ({...item,textHash:buzzDraftTextHash(item.text)}));
+  const reportHash = "a".repeat(64);
+  const run = {schemaVersion:1, writerId:"manual-agent", model:"any-provider-or-model", status:"awaiting_review", approvalHash:null, consumedAccountIds:[], errors:[], reportHash, packetHash:"b".repeat(64), expiresAt:new Date(now.getTime()+60_000).toISOString(), approvedDraftsByAccount:{alpha:[{textHash:queue[0].textHash}],beta:[{textHash:queue[1].textHash}]},blindReviewQueue:queue};
+  const authorize = (patch: Record<string, unknown> = {}, report = reportHash) => validatedAuthorizationHashes({...run,...patch},report,now.getTime());
+  assert.deepEqual(authorize(), queue.map(item=>item.textHash).sort());
+  for (const model of ["GPT-6.2","Gemini","arbitrary-model"]) assert.equal(authorize({model}).length,2);
+  for (const status of ["review_failed","review_rejected","consumed","approved","reviewing","rejected"]) assert.throws(()=>authorize({status}));
+  for (const expiresAt of ["invalid",isoNow,ago(1)]) assert.throws(()=>authorize({expiresAt}));
+  assert.throws(()=>authorize({}, "c".repeat(64)));
+  assert.throws(()=>authorize({approvalHash:"c".repeat(64)}));
+  assert.throws(()=>authorize({consumedAccountIds:["alpha"]}));
+  assert.throws(()=>authorize({errors:["source mismatch"]}));
+  assert.throws(()=>authorize({blindReviewQueue:[{...queue[0],text:"edited"},queue[1]]}));
+  assert.throws(()=>authorize({blindReviewQueue:[{...queue[0],accountId:"beta"},queue[1]]}));
+  assert.throws(()=>authorize({blindReviewQueue:[queue[0]]}));
+  assert.throws(()=>authorize({schemaVersion:2}));
+  assert.equal(authorize({schemaVersion:2,writerId:"chatgpt-routine-worker",approvedDraftsByAccount:{alpha:[{textHash:queue[0].textHash}]},blindReviewQueue:[queue[0]]}).length,1);
+  assert.equal(validateFinalCopyLength({platform:"threads",minPostLength:90,maxPostLength:240},"a".repeat(89))?.includes("90–240"),true);
+  assert.equal(validateFinalCopyLength({platform:"threads",minPostLength:90,maxPostLength:240},buzzFinalCopy("a".repeat(88),["x"])),null);
+  assert.equal(validateFinalCopyLength({platform:"x",maxPostLength:500},"a".repeat(281))?.includes("280"),true);
+  assert.equal(validateFinalCopyLength({platform:"threads",minPostLength:0},"短文"),null);
 }

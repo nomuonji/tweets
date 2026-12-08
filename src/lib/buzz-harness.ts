@@ -133,7 +133,7 @@ const researchPacketSchema = z.object({
 
 // Production consumes released methods rather than repeating a full research
 // divergence run for every replenishment. All evidence and writer editorial gates remain identical;
-// production v2 uses deterministic save authorization without external review. Legacy research packets retain 15 ideas.
+// production v2 uses deterministic save authorization without external review. Research v1 retains 15 ideas; both versions use the same model-neutral save authorization.
 const productionPacketSchema = researchPacketSchema.extend({
   schemaVersion: z.literal(2),
   writerId: z.literal("chatgpt-routine-worker"),
@@ -887,4 +887,36 @@ export function trigramSimilarity(left: string, right: string): number {
   let common = 0;
   a.forEach((gram) => { if (b.has(gram)) common += 1; });
   return (2 * common) / (a.size + b.size);
+}
+
+/** A model-neutral, deterministic save authorization. Writer gates were
+ * checked at submission; this does not claim independent editorial review.
+ * Historical rejected/failed/consumed runs cannot be upgraded in place. */
+export function validatedAuthorizationHashes(run: Record<string, unknown>, reportHash: string, nowMs: number): string[] {
+  if (run.status !== "awaiting_review" || run.approvalHash || !Array.isArray(run.consumedAccountIds) || run.consumedAccountIds.length !== 0 || !Array.isArray(run.errors) || run.errors.length !== 0) throw new Error("Run is not eligible for deterministic save authorization.");
+  if (run.reportHash !== reportHash || !/^[a-f0-9]{64}$/.test(reportHash) || typeof run.packetHash !== "string" || !/^[a-f0-9]{64}$/.test(run.packetHash)) throw new Error("Buzz Harness report or packet hash mismatch.");
+  const expiresAt = Date.parse(String(run.expiresAt ?? ""));
+  if (!Number.isFinite(expiresAt) || expiresAt <= nowMs) throw new Error("Buzz Harness run expired or has invalid expiry.");
+  const v = run.schemaVersion;
+  if (v !== 1 && v !== 2) throw new Error("Unsupported authorization schema.");
+  if (v === 2 && run.writerId !== "chatgpt-routine-worker") throw new Error("Invalid production writer.");
+  const manifest = run.approvedDraftsByAccount as Record<string, Array<{ textHash: string }>> | undefined;
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("Invalid exact-copy manifest.");
+  const entries = Object.entries(manifest);
+  const queue = run.blindReviewQueue as Array<{ accountId: string; textHash: string; text: string }> | undefined;
+  if (entries.length < 1 || entries.length > (v === 2 ? 1 : 12) || entries.some(([, items]) => !Array.isArray(items) || items.length < 1) || !Array.isArray(queue)) throw new Error("Invalid account manifest or final-copy queue.");
+  const expected = entries.flatMap(([accountId, items]) => items.map(item => ({ accountId, textHash: item.textHash })));
+  const hashes = expected.map(item => item.textHash).sort();
+  if (hashes.length < 1 || hashes.length > (v === 2 ? 3 : 40) || new Set(hashes).size !== hashes.length || hashes.some(hash => !/^[a-f0-9]{64}$/.test(hash)) || queue.length !== hashes.length) throw new Error("Invalid or duplicate final-copy hashes.");
+  const pair = (item: { accountId: string; textHash: string }) => JSON.stringify([item.accountId,item.textHash]);
+  if (queue.some(item => typeof item.text !== "string" || buzzDraftTextHash(item.text) !== item.textHash) || JSON.stringify(expected.map(pair).sort()) !== JSON.stringify(queue.map(pair).sort())) throw new Error("Exact-copy manifest does not match the validated queue.");
+  return hashes;
+}
+
+/** Same length contract as draft persistence, including hashtags. */
+export function validateFinalCopyLength(account: { platform?: "x" | "threads"; minPostLength?: number | null; maxPostLength?: number | null }, finalCopy: string): string | null {
+  const platformLimit = account.platform === "x" ? 280 : 500;
+  const min = typeof account.minPostLength === "number" && account.minPostLength > 0 ? account.minPostLength : 0;
+  const max = Math.min(typeof account.maxPostLength === "number" && account.maxPostLength > 0 ? account.maxPostLength : platformLimit, platformLimit);
+  return finalCopy.length < min || finalCopy.length > max ? (min > 0 ? `Draft length must be ${min}–${max} characters including hashtags.` : `Draft length must be at most ${max} characters including hashtags.`) : null;
 }

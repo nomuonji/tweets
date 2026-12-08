@@ -3,7 +3,7 @@
  *
  * Never trusts Firestore's staging status as editorial approval. All draft
  * writes must pass the live Buzz Harness and its exact-copy save authorization.
- * Production v2 uses writer quality gates; legacy v1 retains blind review. Do not use this script to author posts.
+ * Both v1 and v2 use writer quality gates and exact-copy authorization. Do not use this script to author posts.
  */
 import { DateTime } from "luxon";
 import { z } from "zod";
@@ -14,7 +14,6 @@ import { isDiscoveryEnabled, isPublishingEnabled } from "@/lib/account-gates";
 import { getUsableDraftsByAccountId } from "@/lib/services/firestore.server";
 import { verifyEvidenceSources } from "@/lib/buzz-replenishment-evidence";
 import type { AccountDoc, ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
-import { isGeminiReviewAvailabilityFailure } from "@/lib/gemini/client";
 import { getBuzzHarnessRun, submitBuzzHarnessRun, approveBuzzHarnessRun } from "@/lib/services/buzz-harness-service";
 import { createAgentDrafts, createLightweightRelayDrafts } from "@/lib/services/draft-service";
 
@@ -72,15 +71,11 @@ async function claim(id: string): Promise<Claimed | null> {
     const data = snapshot.data() ?? {};
     const lockUntil = Date.parse(String(data.lease_until ?? ""));
     if (data.status === "processing" && Number.isFinite(lockUntil) && lockUntil > Date.now()) return null;
-    const retry = data.status === "needs_attention" &&
-      isGeminiReviewAvailabilityFailure(data.last_error) &&
-      Number(data.attempt_count ?? 0) < 4;
-    if (data.status !== "ready_for_harness" && data.status !== "processing" && !retry) return null;
+    if (data.status !== "ready_for_harness" && data.status !== "processing") return null;
     // A packet must be explicitly staged by the scheduled Agent HQ worker.
     if (data.staged_by !== "chatgpt-routine-worker") return null;
     tx.update(ref, {
       status: "processing",
-      ...(retry ? { previous_transport_error: data.last_error } : {}),
       lease_until: DateTime.utc().plus({ minutes: LEASE_MINUTES }).toISO(),
       last_attempt_at: DateTime.utc().toISO(),
       attempt_count: Number(data.attempt_count ?? 0) + 1,
@@ -209,14 +204,11 @@ async function processPacket(item: Claimed): Promise<void> {
     if (!run.found || run.packetHash !== buzzPacketHash(packet)) {
       throw new Error("Existing Harness packet hash mismatch; no draft write attempted.");
     }
-    const retry = run.status === "review_failed" && isGeminiReviewAvailabilityFailure(run.reviewFailure) &&
-      run.transportReviewRetries < 3 && run.reviewAvailabilityGroup !== 1;
-    if (run.status === "awaiting_review" || retry) {
+    if (run.status === "awaiting_review") {
       if (!run.reportHash) throw new Error("Harness has no reportHash.");
       const reviewed = await approveBuzzHarnessRun({
         runId: packet.runId,
         reportHash: run.reportHash,
-        retryAvailabilityFailure: retry,
         expectedPacketHash: buzzPacketHash(packet),
       });
       if (reviewed.status !== "approved" || !reviewed.approvalHash) {
@@ -225,7 +217,7 @@ async function processPacket(item: Claimed): Promise<void> {
           last_error: reviewed.errors.slice(0, 8).join(" | ").slice(0, 1400),
           updated_at: DateTime.utc().toISO(),
         });
-        throw new Error("Independent blind review rejected copy; no draft write attempted.");
+        throw new Error("Exact-copy authorization failed; no draft write attempted.");
       }
       run = await getBuzzHarnessRun(packet.runId);
     }
@@ -281,7 +273,7 @@ async function processPacket(item: Claimed): Promise<void> {
         updated_at: completedAt,
       });
       workSnapshots.forEach((snapshot, index) => {
-        if (snapshot.get("stagedRunId") !== packet.runId || (snapshot.get("status") !== "staged" && !(snapshot.get("status") === "review_blocked" && isGeminiReviewAvailabilityFailure(snapshot.get("reviewError"))))) return;
+        if (snapshot.get("stagedRunId") !== packet.runId || snapshot.get("status") !== "staged") return;
         tx.update(workRefs[index], {
           status: "completed",
           completedAt,
@@ -292,8 +284,7 @@ async function processPacket(item: Claimed): Promise<void> {
     });
     console.log("[Buzz Relay] Approved and saved", JSON.stringify({ packetId: item.id, runId: packet.runId, savedAccounts }));
   } catch (error) {
-    // Preserve failure history. Only bounded, unapproved transport failures
-    // qualify for a new independent review; editorial rejection never does.
+    // Preserve failure history. Failed or rejected runs require a fresh packet.
     const state = await ref.get();
     const reason = String(error instanceof Error ? error.message : error).slice(0, 1400);
     if (state.data()?.status === "processing") {
@@ -307,8 +298,6 @@ async function processPacket(item: Claimed): Promise<void> {
     // Record the failed review in the research queue, never turn a rejected
     // packet into a draft or retry the same final copy without a new review.
     for (const account of packet.accounts) {
-      // The work stays staged while the exact packet can be retried.
-      if (isGeminiReviewAvailabilityFailure(reason) && Number(state.data()?.attempt_count ?? 0) < 4) continue;
       const workRef = adminDb.collection("buzz_replenishment_work").doc(account.accountId);
       await adminDb.runTransaction(async tx => {
         const work = await tx.get(workRef);
@@ -329,16 +318,9 @@ async function main() {
     .where("status", "in", ["ready_for_harness", "processing"])
     .limit(10)
     .get();
-  const retrySnapshot = await adminDb.collection(COLLECTION)
-    .where("status", "==", "needs_attention")
-    .limit(30)
-    .get();
   let processed = 0;
   let failed = 0;
-  // Recover previously blocked packets before consuming newly staged work.
-  for (const doc of [...retrySnapshot.docs.filter(doc =>
-    isGeminiReviewAvailabilityFailure(doc.get("last_error")) && Number(doc.get("attempt_count") ?? 0) < 4
-  ), ...snapshot.docs]) {
+  for (const doc of snapshot.docs) {
     if (processed >= MAX_PACKETS_PER_RUN) break;
     const item = await claim(doc.id);
     if (!item) continue;

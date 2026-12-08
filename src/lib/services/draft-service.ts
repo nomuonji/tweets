@@ -6,7 +6,7 @@ import { extractPattern } from "@/lib/pattern";
 import { normalizeThreadsTopicTag } from "@/lib/threads-topic-tag";
 import type { DraftDoc, DraftProvenance } from "@/lib/types";
 import type { BuzzHarnessAuthorization } from "@/lib/services/buzz-harness-service";
-import { approvedInventoryLimit, buzzDraftTextHash, buzzFinalCopy, buzzPacketHash, buzzSourceReceipt } from "@/lib/buzz-harness";
+import { validateFinalCopyLength, approvedInventoryLimit, buzzDraftTextHash, buzzFinalCopy, buzzPacketHash, buzzSourceReceipt } from "@/lib/buzz-harness";
 import { isPublishingEnabled } from "@/lib/account-gates";
 import type { ExternalPostDoc } from "@/lib/types";
 
@@ -276,24 +276,8 @@ async function createDrafts(
       if (ownedContent && !fullText.includes(ownedContent.canonicalUrl)) {
         throw new Error("Owned-content draft must contain the item's canonical_url.");
       }
-      // Unset (null/0) means "no limit"; the platform ceiling is always enforced.
-      const platformLimit = PLATFORM_LIMITS[(account.platform ?? "x") as "x" | "threads"];
-      const min =
-        typeof account.minPostLength === "number" && account.minPostLength > 0
-          ? account.minPostLength
-          : 0;
-      const configuredMax =
-        typeof account.maxPostLength === "number" && account.maxPostLength > 0
-          ? account.maxPostLength
-          : platformLimit;
-      const max = Math.min(configuredMax, platformLimit);
-      if (fullText.length < min || fullText.length > max) {
-        throw new Error(
-          min > 0
-            ? `Draft length must be ${min}–${max} characters including hashtags.`
-            : `Draft length must be at most ${max} characters including hashtags.`,
-        );
-      }
+      const lengthError = validateFinalCopyLength(account, fullText);
+      if (lengthError) throw new Error(lengthError);
       const normalized = normalizedDraftText(fullText);
       const duplicate = existing.find((candidate) => normalizedDraftText(draftTextWithHashtags(candidate.text, candidate.hashtags)) === normalized);
       if (duplicate) {
