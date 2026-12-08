@@ -1,3 +1,4 @@
+import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion } from "@/lib/character-version";
@@ -246,7 +247,7 @@ async function createDrafts(
       const normalized = normalizedDraftText(text);
       const min = typeof account.minPostLength === "number" && account.minPostLength > 0 ? account.minPostLength : 0;
       const max = Math.min(typeof account.maxPostLength === "number" && account.maxPostLength > 0 ? account.maxPostLength : 500, 500);
-      const reason = !text || text.length < min || text.length > max ? "length" :
+      const reason = hasExperimentSourceLeak(accountId,text) ? "research_metadata" : !text || text.length < min || text.length > max ? "length" :
         existing.some(d => normalizedDraftText(draftTextWithHashtags(d.text, d.hashtags)) === normalized) || latestPostTexts.some(t => normalizedDraftText(t) === normalized) ? "exact_duplicate" : null;
       if (reason) { skippedDrafts.push({ index, reason }); return false; }
       return true;
@@ -269,6 +270,7 @@ async function createDrafts(
       }
       if (input.affiliate && input.ownedContent) throw new Error("A draft cannot be both affiliate-product and owned-content distribution.");
       const fullText = draftTextWithHashtags(text, hashtags);
+      if (hasExperimentSourceLeak(accountId,fullText)) throw new Error("Native experiment copy contains research-source metadata; regenerate with eligible material, not stripped attribution.");
       const ownedContent = input.ownedContent ? ownedContentById.get(input.ownedContent.itemId.trim()) : undefined;
       if (input.ownedContent && !ownedContent) throw new Error("Owned content metadata could not be resolved.");
       if (ownedContent && !fullText.includes(ownedContent.canonicalUrl)) {
