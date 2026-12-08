@@ -86,8 +86,10 @@ export async function submitBuzzHarnessRun(rawPacket: unknown) {
     if (!snap.exists) return;
     const account = { id: snap.id, ...snap.data() } as AccountDoc;
     const version = getCharacterVersion(account);
-    const usableDrafts = await getUsableDraftsByAccountId(profile.accountId, version);
     const inventoryLimit = approvedInventoryLimit(packet.schemaVersion, "manualInventoryLimit" in profile ? profile.manualInventoryLimit : undefined);
+    // Count up to the approved ceiling, not the default automatic stock of five.
+    // At or above the ceiling the gap is zero, just as in the save transaction.
+    const usableDrafts = await getUsableDraftsByAccountId(profile.accountId, version, inventoryLimit);
     const neededDraftCount = Math.max(0, inventoryLimit - usableDrafts.length);
     liveAccounts.set(profile.accountId, {
       id: account.id,
