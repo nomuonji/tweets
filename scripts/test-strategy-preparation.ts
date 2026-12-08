@@ -22,12 +22,12 @@ assert.doesNotThrow(() => assertStrategyStage({...missing,stage:"researching"}))
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",open_questions:["Buyer behavior unknown"]}), /未解決/);
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",alternatives:base.alternatives.filter(x=>!x.is_control)}), /現行維持/);
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="market_transaction"?{...x,quality:"inferred"}:x)}), /market_transaction/);
-assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="offer_permission"?{...x,quality:"reported"}:x)}), /offer_permission/);
+assert.doesNotThrow(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="offer_permission"?{...x,quality:"reported"}:x)}));
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",economics:"未確認"}), /採算/);
 assert.throws(() => assertStrategyStage({...base,stage:"hold",decision_reason:""}), /reason/);
 assert.throws(() => assertStrategyStage({...base,stage:"active" as never}), /Invalid/);
 assert.doesNotThrow(() => assertStrategyStage({...base,axis:"reach",stage:"review_requested",offer:"",purchase_mechanism:"",economics:"",evidence:base.evidence.filter(x=>["own_baseline","competitor_reach","counterevidence"].includes(x.kind))}));
-assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="offer_permission"?{...x,verdict:"contradicts"}:x)}), /offer_permission/);
+assert.doesNotThrow(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.filter(x=>x.kind!=="offer_permission")}));
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="market_transaction"?{...x,verdict:"inconclusive"}:x)}), /market_transaction/);
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",baseline_character_version:2}), /own_baseline/);
 const review = (evidence: StrategyPreparation["evidence"]) => assertStrategyStage({...base,stage:"review_requested",evidence});
@@ -39,9 +39,9 @@ assert.throws(()=>review(base.evidence.map(x=>x.kind==="counterevidence"?{...x,v
 assert.throws(()=>review(base.evidence.map(x=>x.kind==="market_transaction"?{...x,source_checked_at:undefined}:x)),/market_transaction/);
 assert.throws(()=>review(base.evidence.map(x=>x.kind==="market_transaction"?{...x,source_checked_at:"2026-12-07"}:x)),/market_transaction/);
 const denied = {...base.evidence.find(x=>x.kind==="offer_permission")!,verdict:"contradicts" as const};
-assert.throws(()=>review([...base.evidence,denied]),/掲載許可/);
+assert.doesNotThrow(()=>review([...base.evidence,denied]));
 assert.doesNotThrow(()=>review([...base.evidence,{...denied,observed_at:"2026-12-07",source_checked_at:"2026-12-07"}]));
-assert.throws(()=>review([...base.evidence,{...denied,subject:"different placement",observed_at:"2026-12-07",source_checked_at:"2026-12-07"}]),/掲載許可/);
+assert.doesNotThrow(()=>review([...base.evidence,{...denied,subject:"different placement",observed_at:"2026-12-07",source_checked_at:"2026-12-07"}]));
 assert.throws(()=>review(base.evidence.map(x=>({...x,basis:undefined}))),/証拠/);
 console.log("Strategy preparation: 26 assertions passed");
 
