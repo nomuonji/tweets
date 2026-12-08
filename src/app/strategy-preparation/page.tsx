@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { listTacticalStudies } from "@/lib/services/tactical-study-service";
 import { getStrategyPriorityAudit, listStrategyPreparations } from "@/lib/services/strategy-preparation-service";
 import type { StrategyStage } from "@/lib/strategy-preparation";
 
@@ -11,6 +12,7 @@ const evidenceLabels = { own_baseline: "自アカウント", market_transaction:
 
 export default async function StrategyPreparationPage({ searchParams }: { searchParams: { cursor?: string } }) {
   const [{items,nextCursor}, priority] = await Promise.all([listStrategyPreparations({ limit:30, cursor:searchParams.cursor }),getStrategyPriorityAudit()]);
+  const studiesById = new Map(await Promise.all(items.map(async item=>[item.id,(await listTacticalStudies(item.id,20)).items] as const)));
   const rankById = new Map(priority.rows.map(r=>[r.id,r]));
   return (
     <main className="mx-auto max-w-6xl space-y-6">
@@ -81,6 +83,23 @@ export default async function StrategyPreparationPage({ searchParams }: { search
                 {([["現行基準", item.baseline], ["市場", item.market], ["読者", item.audience], ["人格", item.persona], ["投稿", item.content], ["商材", item.offer], ["購買機序", item.purchase_mechanism], ["競争優位", item.edge], ["採算", item.economics], ["リスク", item.risk], ["試験変更", item.test.change], ["指標", item.test.metric], ["標本", item.test.sample], ["成功", item.test.success], ["失敗", item.test.failure], ["撤退", item.test.rollback]]).map(([label, value]) => <div key={label}><dt className="font-medium">{label}</dt><dd className="mt-1 whitespace-pre-wrap text-muted-foreground">{value || "未調査"}</dd></div>)}
               </dl>
               <ul className="mt-4 space-y-2 text-sm">{item.alternatives.map((alt, i) => <li key={i} className="rounded-md border border-border p-3"><strong>{alt.label}{alt.is_control ? "（対照）" : ""}</strong><p className="mt-1 whitespace-pre-wrap text-muted-foreground">{alt.comparison}</p></li>)}</ul>
+            </details>
+            <details className="border-t border-border pt-3" open>
+              <summary className="cursor-pointer text-sm font-medium">戦術検証（{studiesById.get(item.id)?.length??0}件）</summary>
+              <p className="mt-2 text-xs text-muted-foreground">過去観測と試験計画を区別。全標本の分類・固定齢の実数を保存し、因果効果や公開許可は主張しない。各戦略最新20件。</p>
+              <div className="mt-3 space-y-3">{(studiesById.get(item.id)??[]).map(s=><div key={s.id} className="rounded-md border border-border p-3 text-sm space-y-2">
+                <p className="text-xs text-muted-foreground">{s.mode==="retrospective"?"過去データ・探索":"未公開試験計画"} · 基準 v{s.character_version} / rev.{s.strategy_revision}{s.historical_revision?"（旧戦略版）":""}</p>
+                <h4 className="font-semibold">{s.title}</h4><p>{s.hypothesis}</p>
+                <dl className="grid gap-2 md:grid-cols-2"><div><dt className="font-medium">対照</dt><dd>{s.control}</dd></div><div><dt className="font-medium">変更案</dt><dd>{s.variant}</dd></div></dl>
+                {s.result&&<div className="overflow-x-auto"><table className="w-full text-left text-xs">
+                  <thead><tr><th className="py-1">期間</th><th>対照 中央値 / n</th><th>変更案 中央値 / n</th><th>中央値比</th><th>{s.threshold}以上率 (対照 / 変更)</th></tr></thead>
+                  <tbody>{([["全体",s.result.overall],["前半",s.result.early],["後半",s.result.late]] as const).map(([label,a])=><tr key={label} className="border-t border-border"><th className="py-2">{label}</th><td>{a.control.median??"欠測"} / {a.control.n}</td><td>{a.variant.median??"欠測"} / {a.variant.n}</td><td>{a.ratio?.toFixed(2)??"—"}{!a.adequate?"（不足）":""}</td><td>{a.control.n?(100*a.control.atOrAbove/a.control.n).toFixed(0)+"%":"—"} / {a.variant.n?(100*a.variant.atOrAbove/a.variant.n).toFixed(0)+"%":"—"}</td></tr>)}</tbody>
+                </table><p className="mt-2 text-xs text-muted-foreground">期間間の方向: {s.result.temporal==="insufficient"?"標本不足":s.result.temporal==="inconsistent"?"逆転・不一致":s.result.temporal==="same_direction"?"同方向（独立再現ではない）":"同率"}</p></div>}
+                <p className="text-xs text-muted-foreground">分類条件: {s.classification_rule}</p>
+                <p>棄却条件: {s.falsifier}</p><p className="text-muted-foreground">限界: {s.limitations}</p><p>次: {s.next_step}</p>
+                {s.examples.length>0&&<details><summary className="cursor-pointer text-xs">比較用本文と評価（公開稿ではない）</summary>{s.examples.map((e,i)=><div key={i} className="mt-2 border-l border-border pl-3"><p className="text-xs text-muted-foreground">{e.arm==="control"?"対照":"変更案"}</p><p className="whitespace-pre-wrap">{e.text}</p><p className="text-xs text-muted-foreground">{e.assessment}</p></div>)}</details>}
+                <details><summary className="cursor-pointer text-xs">原典・観測ID（{s.observations.length}件）</summary><p className="whitespace-pre-wrap break-all text-xs text-muted-foreground">{s.source_refs.join("\n")}</p><ul className="text-xs">{s.observations.map(o=><li key={o.post_id}>{o.post_id} · {o.arm} · {o.impressions} · {o.age_hours.toFixed(1)}h</li>)}</ul></details>
+              </div>)}</div>
             </details>
             <details className="border-t border-border pt-3">
               <summary className="cursor-pointer text-sm font-medium">証拠と反証（{item.evidence.length}件）</summary>
