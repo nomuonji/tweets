@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { canRetryBlindReview } from "@/lib/blind-review-recovery";
 import type { ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
 import { hashBlindSourceText } from "@/lib/blind-discovery";
 import {
@@ -588,3 +589,22 @@ function main() {
 }
 
 main();
+
+// A temporary review outage can retry the same packet once through the
+// alternate group. Never reinterpret an invalid review as an outage.
+{
+  const hash = "a".repeat(64);
+  const failed = { status: "review_failed", reviewFailure: "Gemini review availability failure", packetHash: hash, consumedAccountIds: [], transportReviewRetries: 0, reviewAvailabilityGroup: 0 };
+  const args = { retryAvailabilityFailure: true, expectedPacketHash: hash };
+  assert.equal(canRetryBlindReview(failed, args), true);
+  assert.equal(canRetryBlindReview(failed, {}), false);
+  assert.equal(canRetryBlindReview(failed, { ...args, expectedPacketHash: "b".repeat(64) }), false);
+  assert.equal(canRetryBlindReview(failed, { retryAvailabilityFailure: true }), false);
+  assert.equal(canRetryBlindReview({ ...failed, reviewFailure: "Independent Gemini reviewer response did not match the required seven-gate schema" }, args), false);
+  assert.equal(canRetryBlindReview({ ...failed, status: "review_rejected" }, args), false);
+  assert.equal(canRetryBlindReview({ ...failed, reviewAvailabilityGroup: 1 }, args), false);
+  assert.equal(canRetryBlindReview({ ...failed, transportReviewRetries: 3 }, args), false);
+  assert.equal(canRetryBlindReview({ ...failed, approvalHash: hash }, args), false);
+  assert.equal(canRetryBlindReview({ ...failed, consumedAccountIds: ["account"] }, args), false);
+  assert.equal(canRetryBlindReview({ ...failed, reviewFailure: "Gemini alternate review availability failure" }, args), false);
+}
