@@ -1,3 +1,4 @@
+import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import assert from "node:assert/strict";
 import { shortReviewNotes, applyShortReviewNoteRepairs } from "@/lib/blind-review-format";
 import { canRetryBlindReview, canRecoverBlindReview } from "@/lib/blind-review-recovery";
@@ -653,4 +654,16 @@ main();
   assert.throws(()=>applyShortReviewNoteRepairs(review,[hash],{repairs:[{...response.repairs[0],key:"A_entryAndUnderstanding"}]}),/changed the target/);
   assert.throws(()=>applyShortReviewNoteRepairs(review,[hash],{repairs:[{...response.repairs[0],note:"Different claim with enough characters to appear acceptable."}]}),/changed the target/);
   assert.throws(()=>applyShortReviewNoteRepairs(review,[hash],{repairs:[{...response.repairs[0],decision:"PASS"}]}));
+}
+
+{
+  const account="threads_jellyfish.1619959";
+  const body="店員さんの一言を、隣にいた人が全く違う意味に受け取った。";
+  for(const suffix of ["\n※知恵袋の相談をもとにした再話","\n※知恵袋の回答をもとにした再話","\n引用元：資料","\n出典:資料","\nSource: internal notes","\nhttps://detail.chiebukuro.yahoo.co.jp/qa/question_detail/q14329010879"]){
+    assert.equal(hasExperimentSourceLeak(account,body+suffix),true);
+    assert.equal(hasExperimentSourceLeak("threads_otonano_reset",body+suffix),false);
+  }
+  assert.equal(hasExperimentSourceLeak(account,"知恵袋で質問を探す人も、まず自分と同じ悩みがあるか調べる。"),false);
+  assert.equal(hasExperimentSourceLeak(account,"「出典：」って見出しを読むたびに思う。"),false);
+  assert.equal(hasExperimentSourceLeak(account,body),false);
 }
