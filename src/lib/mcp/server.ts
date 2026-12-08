@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DateTime } from "luxon";
+import { summarizeTrackedExperiment, type TrackedExperimentPost } from "@/lib/tactical-study";
 import { adminDb } from "@/lib/firebase/admin";
 import { getAccounts, getAccount, getUsableDraftsByAccountId, getOpenDraftInventory, fetchRecentPosts } from "@/lib/services/firestore.server";
 import { createAgentDrafts } from "@/lib/services/draft-service";
@@ -126,12 +127,12 @@ async function assertUpdated(ref: FirebaseFirestore.DocumentReference, expected:
   return snap;
 }
 
-const SERVER_VERSION = "1.10.5";
+const SERVER_VERSION = "1.10.6";
 const MCP_TOOLS = [
   "get_system_health","set_api_budget","list_accounts","get_account","get_generation_work","get_generation_brief","get_blind_discovery_work","list_drafts","list_recent_posts","get_schedule","list_guidance",
   "get_project_context","update_project_context","list_products","get_product_discovery_work","get_product_performance_work",
   "list_inspiration_accounts","get_inspiration_account","get_inspiration_research_work","save_inspiration_account","archive_inspiration_account",
-  "list_strategy_preparations","get_strategy_preparation","save_strategy_preparation","get_strategy_priority_audit","list_tactical_studies","create_tactical_study",
+  "list_strategy_preparations","get_strategy_preparation","save_strategy_preparation","get_strategy_priority_audit","list_tactical_studies","create_tactical_study","get_tactical_experiment_performance",
   "list_owned_content_sources","save_owned_content_source","list_owned_content_items","save_owned_content_item","sync_owned_content_items","get_owned_content_distribution_work",
   "submit_buzz_harness_run","get_buzz_harness_run","approve_buzz_harness_run","create_drafts","update_draft","delete_draft","publish_draft","update_account","sync_account_profiles","sync_posts","save_product","archive_product","save_guidance","delete_guidance",
   "list_affiliate_offers","get_affiliate_offer","save_affiliate_offer","archive_affiliate_offer","get_affiliate_reply_work",
@@ -167,6 +168,13 @@ export function createTweetsMcpServer() {
   server.registerTool("archive_inspiration_account", { description: "Archive a pooled inspiration account instead of deleting it, preserving the research trail.", inputSchema: { id: z.string().trim().min(1).max(256), expectedUpdatedAt: z.string().trim().min(1), reason: z.string().trim().max(1000).optional(), ...write }, annotations: { readOnlyHint: false, destructiveHint: true } }, async ({ id, expectedUpdatedAt, reason, idempotencyKey }) => text(await runIdempotentOperation("archive_inspiration_account", idempotencyKey, async () => ({ account: await archiveInspirationAccount(id, expectedUpdatedAt, reason), nextAction: "Archived records remain queryable with list_inspiration_accounts(status=archived)." }))));
 
   server.registerTool("get_strategy_priority_audit", { description: "Read research priority ranking with stale revisions, unranked candidates, malformed entries and full coverage. Does not authorize deployment.", inputSchema: {}, annotations: { readOnlyHint: true } }, async () => text(await getStrategyPriorityAudit()));
+  server.registerTool("get_tactical_experiment_performance", {description:"Read published results for one exact experiment batch, account and character version; report attribution gaps, duplicate candidates, fixed 72–<78h exposure and zero-reaction counts separately. Never publishes or authorizes deployment.",inputSchema:{accountId:z.string().trim().min(1).max(256),characterVersion:z.number().int().min(1),batchId:z.string().trim().min(1).max(120),threshold:z.number().int().min(1).max(1000000000).default(100)},annotations:{readOnlyHint:true}},async ({accountId,characterVersion,batchId,threshold})=>{
+    const [posts,drafts]=await Promise.all([adminDb.collection("posts").where("draft_provenance.batchId","==",batchId).get(),adminDb.collection("drafts").where("provenance.batchId","==",batchId).get()]);
+    const result=summarizeTrackedExperiment(posts.docs.map(d=>({...d.data(),id:d.id}) as TrackedExperimentPost),accountId,characterVersion,batchId,threshold);
+    const published=new Set(result.rows.map(r=>r.source_draft_id));
+    const pending=drafts.docs.map(d=>({id:d.id,...d.data()} as {id:string;target_account_id?:string;character_version?:number;status?:string;provenance?:{candidateId?:string;structure?:string}})).filter(d=>d.target_account_id===accountId&&d.character_version===characterVersion&&!published.has(d.id)).map(d=>({draft_id:d.id,candidate_id:d.provenance?.candidateId??null,arm:d.provenance?.structure??null,status:d.status??null}));
+    return text({...result,pending,scope:"Exact stored batch attribution only. Missing or deleted drafts without publication are not inferred as zero-response posts."});
+  });
   server.registerTool("list_tactical_studies", {description:"Read append-only tactical study records linked to a strategy. Results are retrospective associations only, never publication authorization.",inputSchema:{strategyId:strategyId,limit:z.number().int().min(1).max(100).default(30)},annotations:{readOnlyHint:true}},async ({strategyId,limit})=>text(await listTacticalStudies(strategyId,limit)));
   server.registerTool("create_tactical_study", {description:"Create one immutable retrospective analysis or offline comparison plan. Retrospective labels must cover every eligible post among latest 50 with current character version and exact 72–<78h observation; metrics are read from canonical posts, not supplied by the agent. Never publishes or edits live settings.",inputSchema:{strategyId:strategyId,id:strategyId,expectedStrategyRevision:z.number().int().min(1),study:tacticalStudyInput,...write},annotations:{readOnlyHint:false,destructiveHint:false}},async ({strategyId,id,expectedStrategyRevision,study,idempotencyKey})=>text(await runIdempotentOperation("create_tactical_study",idempotencyKey,async()=>({item:await createTacticalStudy(strategyId,id,expectedStrategyRevision,study)}))));
   server.registerTool("list_strategy_preparations", { description: "List isolated research and strategy alternatives for reach/CVR, including missing evidence and next research steps. No live settings are changed.", inputSchema: { limit: z.number().int().min(1).max(100).default(50), cursor: strategyId.optional() }, annotations: { readOnlyHint: true } }, async (args) => text(await listStrategyPreparations(args)));
