@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import assert from "node:assert/strict";
 import { shortReviewNotes, applyShortReviewNoteRepairs } from "@/lib/blind-review-format";
@@ -666,4 +667,15 @@ main();
   assert.equal(hasExperimentSourceLeak(account,"知恵袋で質問を探す人も、まず自分と同じ悩みがあるか調べる。"),false);
   assert.equal(hasExperimentSourceLeak(account,"「出典：」って見出しを読むたびに思う。"),false);
   assert.equal(hasExperimentSourceLeak(account,body),false);
+}
+
+// Regression: the submission receipt must use the same ceiling as save.
+// With six open drafts and a cap of ten, the old default five would record
+// five free slots and every otherwise-approved save would fail as stale.
+{
+  const service=readFileSync("src/lib/services/buzz-harness-service.ts","utf8");
+  assert.match(service,/getUsableDraftsByAccountId\(profile\.accountId, version, inventoryLimit\)/);
+  assert.equal(10-Math.min(6,approvedInventoryLimit(1,10)),4);
+  assert.equal(10-Math.min(6,5),5);
+  assert.equal(Math.max(0,5-Math.min(6,approvedInventoryLimit(2,10))),0);
 }
