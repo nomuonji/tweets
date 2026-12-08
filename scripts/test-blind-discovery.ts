@@ -4,9 +4,10 @@ import {
   buildBlindDiscoveryPlan,
   buildBlindObservationId,
   hashBlindSourceText,
+  readDistinctReceiptWindow,
 } from "@/lib/blind-discovery";
 
-function main() {
+async function main() {
   assert.ok(BLIND_DISCOVERY_SEEDS.length >= 15);
   assert.equal(new Set(BLIND_DISCOVERY_SEEDS.map((seed) => seed.id)).size, BLIND_DISCOVERY_SEEDS.length);
   assert.equal(new Set(BLIND_DISCOVERY_SEEDS.map((seed) => seed.query)).size, BLIND_DISCOVERY_SEEDS.length);
@@ -31,7 +32,35 @@ function main() {
   assert.throws(() => buildBlindDiscoveryPlan(-1, "2026-11-12"));
   assert.throws(() => buildBlindDiscoveryPlan(0, "not-a-date"));
 
+  const dataset = Array.from({length: 600}, (_, i) => ({id: String(i), eligible: i >= 25}));
+  // Duplicates must not fill the requested distinct slots.
+  dataset[26] = {...dataset[26], id: dataset[25].id};
+  const requests: number[] = [];
+  const readPage = async (size: number, cursor: number | undefined) => {
+    requests.push(size);
+    const offset = cursor ?? 0;
+    const items = dataset.slice(offset, offset + size);
+    return {items, cursor: offset + items.length};
+  };
+  const one = await readDistinctReceiptWindow(1, readPage, x => x.eligible, x => x.id);
+  assert.deepEqual(one.selected.map(x=>x.id), ["25"]);
+  assert.equal(one.scannedReceipts, 40);
+  assert.deepEqual(requests, [20,20]);
+  requests.length = 0;
+  const two = await readDistinctReceiptWindow(2, readPage, x=>x.eligible, x=>x.id);
+  assert.deepEqual(two.selected.map(x=>x.id), ["25","27"]);
+  assert.equal(two.scannedReceipts, 40);
+  requests.length = 0;
+  const none = await readDistinctReceiptWindow(1, readPage, ()=>false, x=>x.id);
+  assert.equal(none.scannedReceipts, 500);
+  assert.equal(none.selected.length, 0);
+  assert.equal(requests.reduce((a,b)=>a+b,0),500);
+  requests.length = 0;
+  const firstPage = await readDistinctReceiptWindow(1, readPage, ()=>true, x=>x.id);
+  assert.equal(firstPage.scannedReceipts,20);
+  assert.equal(requests.length,1);
+
   console.log(`Blind Discovery planner tests passed (${BLIND_DISCOVERY_SEEDS.length} independent seeds).`);
 }
 
-main();
+main().catch(error => { console.error(error); process.exitCode = 1; });

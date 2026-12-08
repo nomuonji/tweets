@@ -79,3 +79,32 @@ export function buildBlindObservationId(
 export function hashBlindSourceText(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
+
+/** Select from an ordered, bounded receipt window without paying for unused pages.
+ * The caller supplies the existing newest-first order and eligibility predicate. */
+export async function readDistinctReceiptWindow<T, Cursor>(
+  requested: number,
+  readPage: (size: number, cursor: Cursor | undefined) => Promise<{ items: T[]; cursor: Cursor | undefined }>,
+  eligible: (item: T) => boolean,
+  key: (item: T) => string,
+): Promise<{ selected: T[]; scannedReceipts: number }> {
+  const limit = Math.max(1, Math.min(100, Math.floor(requested)));
+  const pageSize = Math.min(100, Math.max(20, limit * 2));
+  const selected = new Map<string, T>();
+  let scannedReceipts = 0;
+  let cursor: Cursor | undefined;
+  while (scannedReceipts < 500 && selected.size < limit) {
+    const size = Math.min(pageSize, 500 - scannedReceipts);
+    const page = await readPage(size, cursor);
+    scannedReceipts += page.items.length;
+    for (const item of page.items) {
+      if (!eligible(item)) continue;
+      const id = key(item);
+      if (!selected.has(id)) selected.set(id, item);
+      if (selected.size >= limit) break;
+    }
+    if (page.cursor === undefined || page.items.length < size) break;
+    cursor = page.cursor;
+  }
+  return { selected: Array.from(selected.values()), scannedReceipts };
+}

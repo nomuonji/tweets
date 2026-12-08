@@ -8,6 +8,7 @@ import {
   buildBlindDiscoveryPlan,
   buildBlindObservationId,
   hashBlindSourceText,
+  readDistinctReceiptWindow,
 } from "@/lib/blind-discovery";
 
 const POSTS_PER_LANE = 20;
@@ -425,15 +426,18 @@ export async function getBlindDiscoveryWork(
   const now = DateTime.utc();
   const cutoff = now.minus({ days: boundedAgeDays }).toMillis();
 
-  const snapshot = await adminDb
-    .collection("external_post_observations")
-    .orderBy("fetched_at", "desc")
-    .limit(500)
-    .get();
-
-  const receipts = snapshot.docs
-    .map((doc) => ({ id: doc.id, ...doc.data() } as ExternalPostObservationDoc))
-    .filter((receipt) =>
+  const base = adminDb.collection("external_post_observations")
+    .orderBy("fetched_at", "desc");
+  const { selected, scannedReceipts } = await readDistinctReceiptWindow<ExternalPostObservationDoc, FirebaseFirestore.QueryDocumentSnapshot>(
+    boundedLimit,
+    async (size, cursor) => {
+      const snapshot = await (cursor ? base.startAfter(cursor) : base).limit(size).get();
+      return {
+        items: snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ExternalPostObservationDoc)),
+        cursor: snapshot.docs[snapshot.docs.length - 1],
+      };
+    },
+    receipt =>
       receipt.discovery_origin === "blind_discovery" &&
       receipt.source_type === "account_independent_query" &&
       receipt.collector_version === COLLECTOR_VERSION &&
@@ -443,17 +447,9 @@ export async function getBlindDiscoveryWork(
       (receipt.discovery_mode === "Top" || receipt.discovery_mode === "Latest") &&
       Number.isFinite(Date.parse(receipt.fetched_at)) &&
       Date.parse(receipt.fetched_at) >= cutoff,
-    )
-    .sort((a, b) => Date.parse(b.fetched_at) - Date.parse(a.fetched_at));
+    receipt => receipt.external_post_id,
+  );
 
-  const latestByPost = new Map<string, ExternalPostObservationDoc>();
-  for (const receipt of receipts) {
-    if (!latestByPost.has(receipt.external_post_id)) {
-      latestByPost.set(receipt.external_post_id, receipt);
-    }
-  }
-
-  const selected = Array.from(latestByPost.values()).slice(0, boundedLimit);
   const refs = selected.map((receipt) =>
     adminDb.collection("external_posts").doc(receipt.external_post_id),
   );
@@ -498,7 +494,7 @@ export async function getBlindDiscoveryWork(
 
   return {
     items,
-    scannedReceipts: snapshot.size,
+    scannedReceipts,
     asOf: now.toISO()!,
   };
 }

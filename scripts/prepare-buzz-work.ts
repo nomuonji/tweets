@@ -2,8 +2,8 @@
  * Materialize compact, restartable, source-verified work for the ChatGPT
  * scheduled writer. NO drafts, posts, publishing, approval, or generated copy.
  *
- * Read costs: one observations scan, one batched lookup per referenced source,
- * one current draft inventory and a bounded recent-post sample per target.
+ * Read costs: inventory first, then only recent receipts and relevant sources
+ * when a publishing-enabled account actually needs stock.
  * Existing authored work is preserved instead of reset by a cron retry.
  */
 import { createHash } from "node:crypto";
@@ -18,9 +18,15 @@ import type { ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
 const COLLECTION = "buzz_replenishment_work";
 const CHUNK = 80;
 
-async function collectEvidence() {
-  const receiptSnapshots = await adminDb.collection("external_post_observations").get();
-  const receipts = receiptSnapshots.docs.map(x => x.data() as ExternalPostObservationDoc);
+async function collectEvidence(targetAccountIds: ReadonlySet<string>, nowMs: number) {
+  // The verifier accepts 30 days. Use a one-day boundary cushion for legacy
+  // UTC ISO representations, then retain the verifier's exact time check.
+  const cutoff = new Date(nowMs - 31 * 86_400_000).toISOString();
+  const receiptSnapshots = await adminDb.collection("external_post_observations")
+    .where("fetched_at", ">=", cutoff).get();
+  const receipts = receiptSnapshots.docs.map(x => x.data() as ExternalPostObservationDoc)
+    .filter(receipt => receipt.discovery_origin === "blind_discovery" ||
+      (receipt.discovery_origin === "account_keyword" && targetAccountIds.has(receipt.target_account_id ?? "")));
   const refs = Array.from(new Set(receipts.map(x => x.external_post_id).filter(Boolean)))
     .map(id => adminDb.collection("external_posts").doc(id));
   const posts = new Map<string, ExternalPostDoc>();
@@ -30,7 +36,7 @@ async function collectEvidence() {
       if (s.exists) posts.set(s.id, { id: s.id, ...s.data() } as ExternalPostDoc);
     }
   }
-  return { ...verifyEvidenceSources(receipts, posts), receiptsRead: receipts.length, sourcesRead: posts.size };
+  return { ...verifyEvidenceSources(receipts, posts, nowMs), receiptsRead: receiptSnapshots.size, sourcesRead: refs.length };
 }
 
 function digest(value: unknown): string {
@@ -39,9 +45,7 @@ function digest(value: unknown): string {
 
 async function main() {
   const startedAt = DateTime.utc().toISO()!;
-  const [source, accounts, inventory] = await Promise.all([
-    collectEvidence(), getAccounts(), getOpenDraftInventory(),
-  ]);
+  const [accounts, inventory] = await Promise.all([getAccounts(), getOpenDraftInventory()]);
   const eligible = accounts
     .filter(x => x.platform === "threads" && isPublishingEnabled(x))
     .map(account => {
@@ -51,6 +55,11 @@ async function main() {
       return { account, version, needed: Math.max(0, 5 - available) };
     })
     .filter(x => x.needed > 0);
+  if (eligible.length === 0) {
+    console.log("[Buzz Prep] " + JSON.stringify({ eligibleAccounts: 0, prepared: 0, preserved: 0, skipped: 0, blocked: 0, observationsRead: 0, verifiedSources: 0, accounts: [] }));
+    return;
+  }
+  const source = await collectEvidence(new Set(eligible.map(x => x.account.id)), Date.parse(startedAt));
 
   const current = await Promise.all(eligible.map(async item => {
     // A bare .limit() without ordering picks *arbitrary* Firestore documents;
