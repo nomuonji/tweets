@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { shortReviewNotes, applyShortReviewNoteRepairs } from "@/lib/blind-review-format";
 import { canRetryBlindReview, canRecoverBlindReview } from "@/lib/blind-review-recovery";
 import type { ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
 import { hashBlindSourceText } from "@/lib/blind-discovery";
@@ -629,4 +630,27 @@ main();
   const manual={...packet,accounts:packet.accounts.map(a=>({...a,manualInventoryLimit:20,neededDraftCount:18}))};
   assert.equal(BuzzHarnessPacketSchema.safeParse(manual).success,true);
   assert.equal(BuzzHarnessPacketSchema.safeParse({...manual,schemaVersion:2,writerId:"chatgpt-routine-worker",accounts:manual.accounts.slice(0,1),candidates:manual.candidates.slice(0,3),drafts:manual.drafts.slice(0,1)}).success,false);
+}
+
+{
+  const hash="a".repeat(64),keys=["A_entryAndUnderstanding","B_specificCore","C_readerReward","D_shareOrConversationReason","E_voiceAndNaturalness","F_marketMechanismTransfer","G_factsRightsAndSafety"];
+  const review={reviews:[{textHash:hash,decision:"PASS",note:"A complete independent overall explanation that is at least thirty characters.",checks:Object.fromEntries(keys.map(k=>[k,{pass:true,note:"A distinct and sufficiently detailed independent explanation of "+k}]))}]};
+  const key="G_factsRightsAndSafety";
+  review.reviews[0].checks[key].note="No invented experience.";
+  const needed=shortReviewNotes(review,[hash]);
+  assert.equal(needed?.length,1);
+  assert.equal(needed?.[0].key,key);
+  const corrected="No invented experience. The text describes a hypothetical scene and avoids identifiable personal details.";
+  const response={repairs:[{textHash:hash,key,note:corrected}]};
+  const actual=applyShortReviewNoteRepairs(review,[hash],response);
+  assert.equal(actual.reviews[0].checks.G_factsRightsAndSafety.note,corrected);
+  assert.equal(actual.reviews[0].decision,"PASS");
+  assert.equal(review.reviews[0].checks[key].note,"No invented experience.");
+  assert.equal(actual.reviews[0].checks.A_entryAndUnderstanding.note,review.reviews[0].checks.A_entryAndUnderstanding.note);
+  assert.equal(shortReviewNotes({...review,reviews:[{...review.reviews[0],decision:"REJECT"}]},[hash]),null);
+  assert.equal(shortReviewNotes(review,["b".repeat(64)]),null);
+  assert.equal(shortReviewNotes({reviews:[{...review.reviews[0],checks:{...review.reviews[0].checks,[key]:{pass:false,note:"No"}}}]},[hash]),null);
+  assert.throws(()=>applyShortReviewNoteRepairs(review,[hash],{repairs:[{...response.repairs[0],key:"A_entryAndUnderstanding"}]}),/changed the target/);
+  assert.throws(()=>applyShortReviewNoteRepairs(review,[hash],{repairs:[{...response.repairs[0],note:"Different claim with enough characters to appear acceptable."}]}),/changed the target/);
+  assert.throws(()=>applyShortReviewNoteRepairs(review,[hash],{repairs:[{...response.repairs[0],decision:"PASS"}]}));
 }
