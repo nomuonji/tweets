@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {bindTacticalObservations,summarizeTacticalObservations,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
+import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
 const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,metrics:{impressions:imp}}}});
 const p=[post("a",2,0,72,1),post("b",2,100,77.9,2),post("c",2,120,73,3),post("d",2,50,73,4),post("old",1,900,73,5),post("missing",null,99,73,5),post("late",2,900,78,5),post("null",2,null,73,5),post("foreign",2,900,73,5,"b")];
 const labels:TacticalLabel[]=[{post_id:"a",arm:"control"},{post_id:"b",arm:"variant"},{post_id:"c",arm:"variant"},{post_id:"d",arm:"control"}];
@@ -27,4 +27,33 @@ assert.equal(temporal.early.direction,"variant_higher");
 assert.equal(temporal.late.direction,"control_higher");
 assert.equal(summarizeTacticalObservations(rows.filter(r=>r.impressions===0)).overall.ratio,null);
 assert.equal(summarizeTacticalObservations([]).overall.control.median,null);
-console.log("Tactical study regression: 20 assertions passed");
+// Zero exposure is not zero reaction, and missing counters cannot be
+// counted as successful or unsuccessful content.
+const observed=p.map(x=>({...x,performance_snapshots:{"72h":{...x.performance_snapshots!["72h"]!,metrics:{...x.performance_snapshots!["72h"]!.metrics,...(x.id==="a"?{likes:0,replies:0,reposts_or_rethreads:0}:x.id==="b"?{likes:0,replies:0,reposts_or_rethreads:0}:x.id==="c"?{likes:2,replies:1,reposts_or_rethreads:0,quotes:1}:{})}}}}));
+const tracked=bindTacticalObservations(observed,"a",2,labels);
+assert.deepEqual(tracked.map(x=>x.reactions),[0,0,4,null]);
+const reactions=summarizeTacticalObservations(tracked,100,5).overall;
+assert.equal(reactions.control.reactionMeasured,1);
+assert.equal(reactions.control.reactionUnknown,1);
+assert.equal(reactions.control.zeroReactions,1);
+assert.equal(reactions.control.exposedZeroReactionRate,null);
+assert.equal(reactions.variant.exposedMeasured,2);
+assert.equal(reactions.variant.exposedZeroReactionRate,0.5);
+assert.equal(reactions.variant.zeroReactionRate,0.5);
+assert.equal(reactions.variant.reactionsPerImpression,4/220);
+assert.equal(result.overall.control.zeroReactionRate,null);
+assert.equal(result.overall.control.reactionUnknown,2);
+console.log("Tactical study regression passed");
+
+// Exact batch grouping excludes other persona versions and unrelated batches;
+// duplicate candidate IDs are not allowed to inflate either arm.
+const trackedPosts=observed.map(x=>({...x,source_draft_id:"draft-"+x.id,draft_provenance:{batchId:x.id==="d"?"other":"trial",candidateId:x.id,structure:x.id==="a"?"A":"B"}}));
+const trackedResult=summarizeTrackedExperiment(trackedPosts,"a",2,"trial",100);
+assert.equal(trackedResult.published,5); // a,b,c,late,null (no current snapshot for latter two)
+assert.equal(trackedResult.arms.find(a=>a.arm==="A")?.zeroReactions,1);
+assert.equal(trackedResult.arms.find(a=>a.arm==="B")?.n,2);
+assert.equal(trackedResult.arms.find(a=>a.arm==="B")?.unmeasured,2);
+const duplicated=summarizeTrackedExperiment([...trackedPosts,{...trackedPosts[1],id:"duplicate",source_draft_id:"draft-duplicate"}],"a",2,"trial",100);
+assert.equal(duplicated.rows.filter(r=>r.status==="duplicate_candidate").length,2);
+assert.equal(duplicated.arms.find(a=>a.arm==="B")?.n,1);
+assert.equal(duplicated.causal_effect_verified,false);

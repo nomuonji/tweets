@@ -484,6 +484,8 @@ export interface PostDoc {
   owned_content_url?: string;
   owned_content_source_type?: "website" | "note" | "newsletter" | "other";
   source_draft_id?: string;
+  /** Exact editorial attribution retained after the originating draft is deleted. */
+  draft_provenance?: DraftProvenance;
   affiliate_link_status?: "pending" | "linked";
   affiliate_link_error?: string | null;
   affiliate_linked_at?: string;
