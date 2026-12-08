@@ -124,7 +124,7 @@ async function finalizePublishedPost(post: PostDoc, draft: DraftDoc, options: { 
   const postRef = adminDb.collection("posts").doc(post.id);
   const draftRef = adminDb.collection("drafts").doc(draft.id);
   // Durable external-success fact. Later failures are reconciliation/cleanup only.
-  await postRef.set(post, { merge: true });
+  await postRef.set({ ...post, ...(draft.provenance ? { draft_provenance: draft.provenance } : {}) }, { merge: true });
   if (post.affiliate_product_id) {
     try { await linkAffiliatePostToProduct(post); }
     catch (error) { await postRef.set({ affiliate_link_status:"pending", affiliate_link_error:describeError(error), affiliate_link_updated_at:now }, { merge:true }); }
