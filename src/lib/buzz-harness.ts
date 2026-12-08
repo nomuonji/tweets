@@ -1,3 +1,4 @@
+import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
@@ -813,6 +814,7 @@ export function validateBuzzHarnessPacket(input: BuzzHarnessValidationInput): Bu
   const usedCandidateIds = new Set<string>();
   const draftTextsByAccount = new Map<string, string[]>();
   for (const draft of packet.drafts) {
+    if (hasExperimentSourceLeak(draft.accountId,draft.text)) errors.push(`Draft ${draft.candidateId} contains research-source metadata in the native experiment copy. Use an eligible independently written post; do not strip necessary attribution.`);
     const profile = packet.accounts.find((item) => item.accountId === draft.accountId);
     if (!profile) errors.push(`Draft references account ${draft.accountId} without a current profile snapshot.`);
     else {
