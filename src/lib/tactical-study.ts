@@ -69,3 +69,32 @@ export type TacticalStudyRecord=TacticalStudyInput & {
   id:string;strategy_id:string;strategy_revision:number;account_id:string;character_version:number;
   created_at:string;source_scope:string;observations:TacticalObservation[];
 };
+
+/** Read-only tracking for prospective experiments. Use the exact batch/arm
+ * metadata preserved on the published post, never classify by its wording. */
+export type TrackedExperimentPost = TacticalPost & {
+  source_draft_id?:string;
+  draft_provenance?:{batchId?:string;candidateId?:string;structure?:string};
+};
+export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],accountId:string,version:number,batchId:string,threshold=100){
+  const matching=posts.filter(p=>p.account_id===accountId&&p.character_version===version&&p.draft_provenance?.batchId===batchId);
+  const candidateCounts=new Map<string,number>();
+  for(const p of matching){const id=p.draft_provenance?.candidateId;if(id)candidateCounts.set(id,(candidateCounts.get(id)??0)+1);}
+  const eligibleIds=new Set(eligibleTacticalPosts(matching,accountId,version).map(p=>p.id));
+  const rows=matching.map(p=>{
+    const meta=p.draft_provenance!,snapshot=p.performance_snapshots?.["72h"];
+    const candidateId=meta.candidateId??null,arm=meta.structure??null;
+    const measured=eligibleIds.has(p.id);
+    return {post_id:p.id,source_draft_id:p.source_draft_id??null,candidate_id:candidateId,arm,created_at:p.created_at,
+      age_hours:snapshot?.age_hours??null,impressions:measured?snapshot!.metrics.impressions:null,
+      reactions:measured?observedReactions(snapshot!.metrics):null,
+      status:!candidateId||!arm||!p.source_draft_id?"attribution_missing":candidateCounts.get(candidateId)!>1?"duplicate_candidate":measured?"measured":snapshot?"outside_window_or_missing_exposure":"awaiting_snapshot"};
+  });
+  const arms=Array.from(new Set(rows.map(r=>r.arm).filter((a):a is string=>!!a))).sort().map(arm=>{
+    const group=rows.filter(r=>r.arm===arm);
+    const measured=group.filter(r=>r.status==="measured").map(r=>({post_id:r.post_id,arm:"variant" as const,created_at:r.created_at,captured_at:null,age_hours:r.age_hours!,impressions:r.impressions!,reactions:r.reactions}));
+    return {arm,published:group.length,unmeasured:group.length-measured.length,...armSummary(measured,threshold)};
+  });
+  return {batchId,accountId,characterVersion:version,threshold,published:rows.length,arms,rows,
+    causal_effect_verified:false as const,deployment_authorized:false as const};
+}
