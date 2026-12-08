@@ -1,3 +1,4 @@
+import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { DateTime } from "luxon";
 import type { DocumentData, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
@@ -433,6 +434,7 @@ async function processAccount(
 
   try {
     const fullText = buildPostText(claimed);
+    if (hasExperimentSourceLeak(accountId,fullText)) throw new Error("Native experiment copy contains research-source metadata; publication blocked.");
 
     if (await hasDuplicatePost(accountId, fullText)) {
       console.warn(
@@ -533,7 +535,7 @@ export async function publishExistingDraft(draftId: string, expectedUpdatedAt: s
   const account={id:accountSnap.id,...accountSnap.data()} as AccountDoc; const version=getCharacterVersion(account);
   if(!belongsToCharacterVersion(claimed,version)){await ref.update({status:"scheduled",publishing_started_at:null,updated_at:DateTime.utc().toISO()}); throw new Error("Draft uses an old character version.");}
   try {
-    const fullText=buildPostText(claimed); if(await hasDuplicatePost(accountId,fullText)){await ref.delete(); throw new Error("A matching post was already published in the last 24 hours.");}
+    const fullText=buildPostText(claimed); if(hasExperimentSourceLeak(accountId,fullText))throw new Error("Native experiment copy contains research-source metadata; publication blocked."); if(await hasDuplicatePost(accountId,fullText)){await ref.delete(); throw new Error("A matching post was already published in the last 24 hours.");}
     const startedAt=claimed.publishing_started_at??now.toISO()!; let result=null;
     if(claimed.publish_stage==="publishing"||claimed.publish_stage==="reconciling") result=claimed.target_platform==="threads"?await reconcileThreadsPost(account,fullText,startedAt):await reconcileXPublishedPost(account,fullText,startedAt);
     result??=await publishDraft(account,claimed,startedAt);
