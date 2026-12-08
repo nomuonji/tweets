@@ -81,7 +81,7 @@ export function strategyReviewGaps(record: StrategyPreparation): string[] {
   if (!record.alternatives.some(a => a.is_control && meaningful(a.comparison))) gaps.push("現行維持の対照案");
   if (!record.alternatives.some(a => !a.is_control && meaningful(a.comparison))) gaps.push("比較する代替案");
   const kinds: EvidenceKind[] = ["own_baseline", "competitor_reach", "counterevidence"];
-  if (record.axis !== "reach") kinds.push("market_transaction", "competitor_monetization", "offer_permission");
+  if (record.axis !== "reach") kinds.push("market_transaction", "competitor_monetization");
   const qualifies = (e: StrategyEvidence, kind: EvidenceKind) =>
     e.kind === kind && e.basis !== undefined && QUALIFYING_BASES[kind].includes(e.basis) &&
     (e.quality === "observed" || (kind !== "own_baseline" && kind !== "offer_permission" && e.quality === "reported")) &&
@@ -98,13 +98,8 @@ export function strategyReviewGaps(record: StrategyPreparation): string[] {
     const reach = record.evidence.filter(e=>qualifies(e,"competitor_reach"));
     const monetization = record.evidence.filter(e=>qualifies(e,"competitor_monetization"));
     if (!reach.some(r=>monetization.some(m=>m.subject===r.subject))) gaps.push("同一競合の集客と販売の接続");
-    const permissions = record.evidence.filter(e=>qualifies(e,"offer_permission"));
-    // A contradictory/unresolved permission record must be resolved by a newer source
-    // check for the very same offer + placement subject, not another offer's permission.
-    const unresolved = record.evidence.filter(e=>e.kind==="offer_permission" && e.verdict!=="supports")
-      .some(e=>!meaningful(e.subject??"") || !permissions.some(p=>p.subject===e.subject &&
-        Date.parse(p.source_checked_at!)>Date.parse(e.source_checked_at??e.observed_at)));
-    if (unresolved) gaps.push("掲載許可の反証・未確認が残存");
+    // Placement facts remain in research history, but are not a research-review gate.
+    // This gate does not authorize distribution. Actual publisher/activation checks remain unchanged.
   }
   if (record.open_questions.length) gaps.push("未解決の研究課題");
   return gaps;
