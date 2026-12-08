@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import { canRetryBlindReview } from "@/lib/blind-review-recovery";
+import { canRecoverBlindReview } from "@/lib/blind-review-recovery";
 import { z } from "zod";
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion } from "@/lib/character-version";
@@ -450,7 +450,7 @@ export async function approveBuzzHarnessRun(args: {
     const snap = await transaction.get(runRef);
     if (!snap.exists) throw new Error("Buzz Harness run not found.");
     const run = snap.data() ?? {};
-    const retry = canRetryBlindReview(run, args);
+    const retry = canRecoverBlindReview(run, args);
     if (run.status !== "awaiting_review" && !retry) {
       throw new Error("Buzz Harness run is not awaiting independent blind review; review may already be running or completed.");
     }
