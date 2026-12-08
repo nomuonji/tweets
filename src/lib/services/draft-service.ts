@@ -5,7 +5,7 @@ import { extractPattern } from "@/lib/pattern";
 import { normalizeThreadsTopicTag } from "@/lib/threads-topic-tag";
 import type { DraftDoc, DraftProvenance } from "@/lib/types";
 import type { BuzzHarnessAuthorization } from "@/lib/services/buzz-harness-service";
-import { buzzDraftTextHash, buzzFinalCopy, buzzPacketHash, buzzSourceReceipt } from "@/lib/buzz-harness";
+import { approvedInventoryLimit, buzzDraftTextHash, buzzFinalCopy, buzzPacketHash, buzzSourceReceipt } from "@/lib/buzz-harness";
 import { isPublishingEnabled } from "@/lib/account-gates";
 import type { ExternalPostDoc } from "@/lib/types";
 
@@ -83,7 +83,7 @@ async function createDrafts(
     const draftSnap = await transaction.get(adminDb.collection("drafts").where("target_account_id", "==", accountId));
     const usable = draftSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as DraftDoc)
       .filter((draft) => (draft.status === "draft" || draft.status === "scheduled") && (draft.character_version ?? 1) === version);
-    if (!lightweightPacketId && usable.length + inputs.length > MAX_AGENT_DRAFTS) throw new Error(`Current character version inventory is capped at ${MAX_AGENT_DRAFTS}.`);
+    // The approved immutable account receipt defines manual capacity; ordinary Relay remains capped at five.
     const existing = draftSnap.docs.map((doc) => doc.data() as DraftDoc);
     const affiliateProductIds = Array.from(new Set(inputs.map((input) => input.affiliate?.productId?.trim().toUpperCase()).filter((value): value is string => Boolean(value))));
     for (const productId of affiliateProductIds) {
@@ -164,9 +164,11 @@ async function createDrafts(
       throw new Error("Draft count does not match the Buzz Harness approval for this account.");
     }
     const accountReceipt = Array.isArray(harness.accountReceipts)
-      ? (harness.accountReceipts as Array<{ accountId?: string; handle?: string; platform?: string; characterVersion?: number; conceptHash?: string; neededDraftCount?: number }>).find((item) => item.accountId === accountId)
+      ? (harness.accountReceipts as Array<{ accountId?: string; handle?: string; platform?: string; characterVersion?: number; conceptHash?: string; neededDraftCount?: number; inventoryLimit?: number }>).find((item) => item.accountId === accountId)
       : undefined;
-    const currentGap = Math.max(0, MAX_AGENT_DRAFTS - usable.length);
+    const inventoryLimit = approvedInventoryLimit(harness.schemaVersion, accountReceipt?.inventoryLimit);
+    const currentGap = Math.max(0, inventoryLimit - usable.length);
+    if (inputs.length > currentGap) throw new Error(`Approved character version inventory is capped at ${inventoryLimit}.`);
     if (
       !accountReceipt ||
       accountReceipt.characterVersion !== version ||

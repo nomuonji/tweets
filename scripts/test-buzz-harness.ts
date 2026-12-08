@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { canRetryBlindReview } from "@/lib/blind-review-recovery";
+import { canRetryBlindReview, canRecoverBlindReview } from "@/lib/blind-review-recovery";
 import type { ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
 import { hashBlindSourceText } from "@/lib/blind-discovery";
 import {
   BuzzHarnessPacketSchema,
+  approvedInventoryLimit,
   assembleCompactBuzzWriter,
   CompactBuzzWriterSchema,
   buzzDraftTextHash,
@@ -607,4 +608,25 @@ main();
   assert.equal(canRetryBlindReview({ ...failed, approvalHash: hash }, args), false);
   assert.equal(canRetryBlindReview({ ...failed, consumedAccountIds: ["account"] }, args), false);
   assert.equal(canRetryBlindReview({ ...failed, reviewFailure: "Gemini alternate review availability failure" }, args), false);
+}
+
+{
+  const hash="a".repeat(64),reportHash="b".repeat(64);
+  const run={status:"review_failed",reviewFailure:"Gemini review availability failure",packetHash:hash,reportHash,consumedAccountIds:[],reviewAvailabilityGroup:0,transportReviewRetries:0};
+  assert.equal(canRecoverBlindReview(run,{reportHash}),true);
+  assert.equal(canRecoverBlindReview(run,{reportHash:"c".repeat(64)}),false);
+  assert.equal(canRecoverBlindReview(run,{reportHash,retryAvailabilityFailure:false}),false);
+  assert.equal(canRecoverBlindReview(run,{reportHash,expectedPacketHash:hash}),false);
+  assert.equal(canRecoverBlindReview({...run,reviewFailure:"malformed response"},{reportHash}),false);
+  assert.equal(canRecoverBlindReview({...run,status:"review_rejected"},{reportHash}),false);
+  assert.equal(canRecoverBlindReview({...run,reviewAvailabilityGroup:1},{reportHash}),false);
+  assert.equal(approvedInventoryLimit(1,17),17);
+  assert.equal(approvedInventoryLimit(2,17),5);
+  assert.equal(approvedInventoryLimit(1,undefined),5);
+  assert.equal(approvedInventoryLimit(undefined,17),5);
+  assert.equal(approvedInventoryLimit(1,1001),5);
+  const {packet}=fixture();
+  const manual={...packet,accounts:packet.accounts.map(a=>({...a,manualInventoryLimit:20,neededDraftCount:18}))};
+  assert.equal(BuzzHarnessPacketSchema.safeParse(manual).success,true);
+  assert.equal(BuzzHarnessPacketSchema.safeParse({...manual,schemaVersion:2,writerId:"chatgpt-routine-worker",accounts:manual.accounts.slice(0,1),candidates:manual.candidates.slice(0,3),drafts:manual.drafts.slice(0,1)}).success,false);
 }
