@@ -4,7 +4,7 @@ import { getCharacterVersion } from "@/lib/character-version";
 import { STRATEGY_PRIORITY_KEY, auditStrategyPriority, type PriorityRecord } from "@/lib/strategy-priority";
 import { getProjectContext } from "@/lib/services/project-context-service";
 import {
-  STRATEGY_POOL_COLLECTION, STRATEGY_STAGES, EVIDENCE_KINDS,
+  STRATEGY_POOL_COLLECTION, STRATEGY_STAGES, EVIDENCE_KINDS, EVIDENCE_BASES,
   strategyReviewGaps, assertStrategyStage, type StrategyRecord,
 } from "@/lib/strategy-preparation";
 
@@ -28,6 +28,10 @@ export const strategyInput = z.object({
     observation: required, limitation: required,
     verdict: z.enum(["supports", "contradicts", "inconclusive"]),
     baseline_character_version: z.number().int().min(1).optional(),
+    basis: z.enum(EVIDENCE_BASES).optional(),
+    subject: required.max(500).optional(),
+    source_checked_at: z.string().refine(v => Number.isFinite(Date.parse(v)), "Invalid source check date").optional(),
+    source_check: required.optional(),
   }).strict()).max(80),
   open_questions: z.array(required).max(50), next_research: required,
   test: z.object({ change: line, metric: line, sample: line, success: line, failure: line, rollback: line }).strict(),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { assertStrategyStage, strategyReviewGaps, EVIDENCE_KINDS, type StrategyPreparation } from "../src/lib/strategy-preparation";
+import { assertStrategyStage, strategyReviewGaps, EVIDENCE_KINDS, type StrategyPreparation, type EvidenceBasis, type EvidenceKind } from "../src/lib/strategy-preparation";
 
+const basisByKind: Record<EvidenceKind,EvidenceBasis> = {own_baseline:"own_measurement",market_transaction:"paid_transaction",competitor_reach:"reach_measurement",competitor_monetization:"commercial_model_with_sales",counterevidence:"counterexample",offer_permission:"permission_record"};
 const base: StrategyPreparation = {
   title: "Bounded editorial test", account_id: "account", baseline_character_version: 1,
   axis: "both", stage: "researching", problem: "Weak buyer intent", baseline: "72h cohorts n=20",
@@ -8,7 +9,7 @@ const base: StrategyPreparation = {
   content: "Short reading diagnostics", offer: "Verified textbook", purchase_mechanism: "Explicit need for practice",
   edge: "Verified source and worked example", economics: "Margin and target net proceeds",
   risk: "Identity dilution", alternatives: [{label:"Keep", comparison:"Existing role", is_control:true},{label:"Test",comparison:"Different topic sourcing",is_control:false}],
-  evidence: EVIDENCE_KINDS.map(kind => ({kind, ref:"record:"+kind, observed_at:"2026-12-08", quality:"observed", verdict: kind==="counterevidence"?"contradicts":"supports", baseline_character_version:1, observation:"Specific observation", limitation:"Scope limited to sample"})),
+  evidence: EVIDENCE_KINDS.map(kind => ({kind, ref:"record:"+kind, observed_at:"2026-12-08", quality:"observed", verdict: kind==="counterevidence"?"contradicts":"supports", baseline_character_version:1, observation:"Specific observation", limitation:"Scope limited to sample", basis:basisByKind[kind], subject:kind==="competitor_reach"||kind==="competitor_monetization"?"same competitor":"subject:"+kind, source_checked_at:"2026-12-08", source_check:"Checked the relevant record and measurement scope"})),
   open_questions: [], next_research: "Review data",
   test: {change:"One content variable",metric:"Matched 72h and attributed CV",sample:"20 each",success:"Median +20%, CV tracked",failure:"No improvement",rollback:"Restore former editorial mix"},
   decision_reason:"Evidence supports limited trial, not deployment",
@@ -29,7 +30,20 @@ assert.doesNotThrow(() => assertStrategyStage({...base,axis:"reach",stage:"revie
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="offer_permission"?{...x,verdict:"contradicts"}:x)}), /offer_permission/);
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",evidence:base.evidence.map(x=>x.kind==="market_transaction"?{...x,verdict:"inconclusive"}:x)}), /market_transaction/);
 assert.throws(() => assertStrategyStage({...base,stage:"review_requested",baseline_character_version:2}), /own_baseline/);
-console.log("Strategy preparation: 15 assertions passed");
+const review = (evidence: StrategyPreparation["evidence"]) => assertStrategyStage({...base,stage:"review_requested",evidence});
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="market_transaction"?{...x,basis:"price_listing"}:x)),/market_transaction/);
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="competitor_reach"?{...x,basis:"platform_mechanism"}:x)),/competitor_reach/);
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="competitor_monetization"?{...x,basis:"price_listing"}:x)),/competitor_monetization/);
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="competitor_monetization"?{...x,subject:"unrelated competitor"}:x)),/同一競合/);
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="counterevidence"?{...x,verdict:"supports"}:x)),/counterevidence/);
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="market_transaction"?{...x,source_checked_at:undefined}:x)),/market_transaction/);
+assert.throws(()=>review(base.evidence.map(x=>x.kind==="market_transaction"?{...x,source_checked_at:"2026-12-07"}:x)),/market_transaction/);
+const denied = {...base.evidence.find(x=>x.kind==="offer_permission")!,verdict:"contradicts" as const};
+assert.throws(()=>review([...base.evidence,denied]),/掲載許可/);
+assert.doesNotThrow(()=>review([...base.evidence,{...denied,observed_at:"2026-12-07",source_checked_at:"2026-12-07"}]));
+assert.throws(()=>review([...base.evidence,{...denied,subject:"different placement",observed_at:"2026-12-07",source_checked_at:"2026-12-07"}]),/掲載許可/);
+assert.throws(()=>review(base.evidence.map(x=>({...x,basis:undefined}))),/証拠/);
+console.log("Strategy preparation: 26 assertions passed");
 
 import { auditStrategyPriority, assertStrategyPriority, type PriorityEntry } from "../src/lib/strategy-priority";
 const records = [{id:"a",revision:2,stage:"researching",axis:"reach"},{id:"b",revision:3,stage:"hold",axis:"both"}];
