@@ -9,6 +9,7 @@ import { getConfiguredGeminiApiKeys, getConfiguredGeminiModels, requestGemini, i
 import type { AccountDoc, DraftDoc, ExternalPostDoc, ExternalPostObservationDoc, PostDoc } from "@/lib/types";
 import {
   BuzzHarnessPacketSchema,
+  approvedInventoryLimit,
   blindReviewItemSchema,
   blindReviewGateKeys,
   type BlindReviewItem,
@@ -74,6 +75,7 @@ export async function submitBuzzHarnessRun(rawPacket: unknown) {
     characterVersion: number;
     concept: string;
     neededDraftCount: number;
+    inventoryLimit: number;
   }>();
   const liveAccountDocs = new Map<string, AccountDoc>();
   const existingTextsByAccount = new Map<string, string[]>();
@@ -84,7 +86,8 @@ export async function submitBuzzHarnessRun(rawPacket: unknown) {
     const account = { id: snap.id, ...snap.data() } as AccountDoc;
     const version = getCharacterVersion(account);
     const usableDrafts = await getUsableDraftsByAccountId(profile.accountId, version);
-    const neededDraftCount = Math.max(0, 5 - usableDrafts.length);
+    const inventoryLimit = approvedInventoryLimit(packet.schemaVersion, "manualInventoryLimit" in profile ? profile.manualInventoryLimit : undefined);
+    const neededDraftCount = Math.max(0, inventoryLimit - usableDrafts.length);
     liveAccounts.set(profile.accountId, {
       id: account.id,
       handle: account.handle,
@@ -92,6 +95,7 @@ export async function submitBuzzHarnessRun(rawPacket: unknown) {
       characterVersion: version,
       concept: account.concept ?? "",
       neededDraftCount,
+      inventoryLimit,
     });
     liveAccountDocs.set(profile.accountId, account);
     existingTextsByAccount.set(profile.accountId, await existingTexts(profile.accountId));
@@ -159,6 +163,7 @@ export async function submitBuzzHarnessRun(rawPacket: unknown) {
       characterVersion: account.characterVersion,
       conceptHash: buzzDraftTextHash(account.concept),
       neededDraftCount: account.neededDraftCount,
+      inventoryLimit: account.inventoryLimit,
     }))
     .sort((a, b) => a.accountId.localeCompare(b.accountId));
   const packetHash = buzzPacketHash(packet);
