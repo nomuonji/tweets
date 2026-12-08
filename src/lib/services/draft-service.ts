@@ -11,7 +11,6 @@ import { isPublishingEnabled } from "@/lib/account-gates";
 import type { ExternalPostDoc } from "@/lib/types";
 
 export const MAX_AGENT_DRAFTS = 5;
-const PLATFORM_LIMITS = { x: 280, threads: 500 } as const;
 
 export function normalizedDraftText(value: string) {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
