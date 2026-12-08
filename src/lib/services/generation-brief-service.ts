@@ -1,7 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion, belongsToCharacterVersion } from "@/lib/character-version";
 import { extractPattern } from "@/lib/pattern";
-import { reachEvidence } from "@/lib/reach-evidence";
+import { reachEvidence, isExact72hReachCohort } from "@/lib/reach-evidence";
 import type {
   AccountDoc,
   DraftDoc,
@@ -258,7 +258,7 @@ export async function buildGenerationBrief(
     )
       ? patternStats
       : null;
-  const evidence = reachEvidence(measuredPatternStats?.patterns ?? []);
+  const evidence = reachEvidence(measuredPatternStats?.patterns ?? [], isExact72hReachCohort(measuredPatternStats));
   const preferred = new Set(evidence.preferred.map(p => p.structure));
   const deprioritized = new Set(evidence.deprioritized.map(p => p.structure));
   const supported = new Set(evidence.supported.map(p => p.structure));
@@ -299,8 +299,8 @@ export async function buildGenerationBrief(
 
   const rules = [
     `Write exactly ${count} drafts. Submit them in one create_drafts call.`,
-    "Choose the structure and concrete reader reward first. Prefer supported higher-reach patterns when the topic genuinely fits; use distinct situations, not forced distinct structures. Keep exploratory concepts in the account’s existing exploration allocation.",
-    "Patterns are descriptive same-cohort regex categories, not causal mechanisms. A pattern with fewer than five observations is exploratory only. Compare actual texts before extrapolating; a question mark anywhere is classified as a question by the legacy heuristic.",
+    "Choose the structure and concrete reader reward first. Treat supported higher-reach patterns as descriptive hypotheses, not proof or authorization to change strategy; use distinct situations, not forced distinct structures. Keep exploratory concepts in the account’s existing exploration allocation.",
+    "Patterns are descriptive same-cohort regex categories, not causal mechanisms. Only exact fixed 72–78h observations from the current character version with at least five samples per pattern qualify for comparative labels. Approximate or earlier-age cohorts and sparse patterns are exploratory only. Compare actual texts before extrapolating; a question mark anywhere is classified as a question by the legacy heuristic.",
     "Every draft needs a different opening line. Never start two drafts the same way.",
     "One claim per draft. Do not merge two ideas into one post.",
     "Before using an external post, compare its actual text with this account’s character sheet, intended reader and subject. Reject off-topic results even when metrics are high; searchKeyword is retrieval provenance, not proof of relevance.",
