@@ -17,7 +17,9 @@ const accountSchema = z.object({
   characterVersion: z.number().int().min(1),
   concept: z.string().trim().min(40).max(12000),
   capturedAt: isoDate,
-  neededDraftCount: z.number().int().min(1).max(5),
+  neededDraftCount: z.number().int().min(1).max(1000),
+  /** Explicit manual research inventory ceiling; absent means ordinary five. */
+  manualInventoryLimit: z.number().int().min(5).max(1000).optional(),
 });
 
 const searchClusterSchema = z.object({
@@ -134,7 +136,7 @@ const researchPacketSchema = z.object({
 const productionPacketSchema = researchPacketSchema.extend({
   schemaVersion: z.literal(2),
   writerId: z.literal("chatgpt-routine-worker"),
-  accounts: z.array(accountSchema.extend({ platform: z.literal("threads") })).length(1),
+  accounts: z.array(accountSchema.omit({manualInventoryLimit:true}).extend({ platform: z.literal("threads"), neededDraftCount:z.number().int().min(1).max(5) }).strict()).length(1),
   candidates: z.array(candidateSchema).min(3).max(15),
   drafts: z.array(draftSchema).min(1).max(3),
 });
@@ -145,6 +147,13 @@ export const BuzzHarnessPacketSchema = z.discriminatedUnion("schemaVersion", [
 ]);
 
 export type BuzzHarnessPacket = z.infer<typeof BuzzHarnessPacketSchema>;
+
+/** Production, Relay and old v1 approvals retain five. Only an explicitly
+ * approved research packet can request a larger queue, never the save caller. */
+export function approvedInventoryLimit(schemaVersion:unknown, manualLimit:unknown):number {
+  return schemaVersion===1&&typeof manualLimit==="number"&&Number.isInteger(manualLimit)&&manualLimit>=5&&manualLimit<=1000?manualLimit:5;
+}
+
 
 /**
  * Compact authoring input, NOT an approval or a replacement for Harness v2.
