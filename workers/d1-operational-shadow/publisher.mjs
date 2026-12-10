@@ -102,6 +102,19 @@ export async function publisherEndpoint(req,db,role){
       return response({control:c,source});
     }
     if(p==="/v1/publisher/snapshot"&&req.method==="POST")return await snapshot(db,await body(req));
+    if(p==="/v1/publisher/activate"&&req.method==="POST"){
+      const b=await body(req);
+      if(!int(b.epoch)||!int(b.generation)||b.guardVersion!=="publisher-source-fence-v1")return response({error:"invalid_activation"},400);
+      const r=await run(db,`UPDATE publisher_control SET mode='active',source_fence_verified=1,epoch=epoch+1,updated_at=?
+        WHERE id=1 AND mode='shadow' AND epoch=? AND
+        EXISTS(SELECT 1 FROM publisher_source_clock WHERE id=1 AND generation=?) AND
+        NOT EXISTS(SELECT 1 FROM publisher_source_mutations WHERE closed_at_ms IS NULL) AND
+        EXISTS(SELECT 1 FROM publisher_snapshots WHERE generation=? AND captured_at>=?) AND
+        NOT EXISTS(SELECT 1 FROM publisher_drafts WHERE state='ambiguous') AND
+        NOT EXISTS(SELECT 1 FROM publisher_attempts)`,new Date().toISOString(),b.epoch,b.generation,b.generation,new Date(Date.now()-300000).toISOString());
+      if(r.meta.changes!==1)return response({error:"activation_precondition_failed"},409);
+      return response({ok:true,control:await mode(db)});
+    }
     if(p==="/v1/publisher/accounts"&&req.method==="GET"){
       // Only the scheduled runtime role can receive encrypted credential boxes.
       const rows=await all(db,"SELECT id,account_json,credential_box,character_version,last_slot_ms,enabled,dirty FROM publisher_accounts WHERE enabled=1 ORDER BY id");

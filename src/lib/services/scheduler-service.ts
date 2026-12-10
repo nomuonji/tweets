@@ -1,3 +1,4 @@
+import { withD1SourceMutation } from "./d1-source-fence";
 import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { DateTime } from "luxon";
 import type { DocumentData, QueryDocumentSnapshot } from "firebase-admin/firestore";
@@ -477,6 +478,9 @@ async function processAccount(
 /** Publish exactly one already-saved draft. Used by the dashboard and MCP; it
  * shares the scheduler's lock, duplicate guard, recovery and persistence path. */
 export async function publishExistingDraft(draftId: string, expectedUpdatedAt: string): Promise<PostDoc> {
+  return withD1SourceMutation({draftId},()=>publishExistingDraftLegacy(draftId,expectedUpdatedAt));
+}
+async function publishExistingDraftLegacy(draftId: string, expectedUpdatedAt: string): Promise<PostDoc> {
   const ref=adminDb.collection("drafts").doc(draftId); const before=await ref.get();
   if(!before.exists) throw new Error("Draft not found.");
   if(before.data()?.updated_at!==expectedUpdatedAt) throw new Error("updated_at conflict: refresh and retry.");

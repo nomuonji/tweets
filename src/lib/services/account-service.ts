@@ -1,3 +1,4 @@
+import { withD1SourceMutation } from "./d1-source-fence";
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import type { AccountDoc, CharacterSheetRevision } from "@/lib/types";
@@ -64,7 +65,7 @@ export async function upsertAccount(params: UpsertAccountParams) {
     tokenMeta.user_id = params.token.userId;
   }
 
-  await adminDb.collection("accounts").doc(docId).set(
+  await withD1SourceMutation({accountId:docId},()=>adminDb.collection("accounts").doc(docId).set(
     {
       platform: params.platform,
       handle: params.handle,
@@ -76,7 +77,7 @@ export async function upsertAccount(params: UpsertAccountParams) {
       ...(params.extra ?? {}),
     },
     { merge: true },
-  );
+  ));
 }
 
 type UpdateAccountParams = Partial<{
@@ -138,7 +139,7 @@ export async function restoreCharacterSheet(
   const accountRef = adminDb.collection("accounts").doc(accountId);
   const revisionRef = accountRef.collection("character_sheet_history").doc(revisionId);
 
-  return adminDb.runTransaction(async (transaction) => {
+  return withD1SourceMutation({accountId},()=>adminDb.runTransaction(async (transaction) => {
     const [accountSnapshot, revisionSnapshot] = await Promise.all([
       transaction.get(accountRef),
       transaction.get(revisionRef),
@@ -160,7 +161,7 @@ export async function restoreCharacterSheet(
       updated_at: now,
     });
     return { characterVersion: nextVersion, concept };
-  });
+  }));
 }
 
 export async function updateAccount(
@@ -173,7 +174,7 @@ export async function updateAccount(
   const now = DateTime.utc().toISO()!;
   const accountRef = adminDb.collection("accounts").doc(accountId);
 
-  await adminDb.runTransaction(async (transaction) => {
+  await withD1SourceMutation({accountId},()=>adminDb.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(accountRef);
     if (!snapshot.exists) throw new Error("Account not found.");
 
@@ -201,5 +202,5 @@ export async function updateAccount(
     }
 
     transaction.update(accountRef, updateData);
-  });
+  }));
 }

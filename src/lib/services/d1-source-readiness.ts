@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { D1_SOURCE_FENCE_VERSION } from "./d1-source-fence";
 import { d1Request,D1PublisherError } from "./d1-runtime-client";
 function predicates(token:string){
   try{
@@ -13,6 +14,6 @@ export async function sourcePublisherReadiness(){
     token=headers().get("x-vercel-oidc-token");
     if(!token)return {reachable:false,reason:"oidc_missing"};
     const r=await d1Request<{control:{mode:string;epoch:number;source_fence_verified:number};accounts:unknown;drafts:unknown;source:unknown}>("readiness",undefined,token);
-    return {reachable:true,control:r.control,accounts:r.accounts,drafts:r.drafts,source:r.source};
+    return {reachable:true,guardVersion:D1_SOURCE_FENCE_VERSION,control:r.control,accounts:r.accounts,drafts:r.drafts,source:r.source};
   }catch(e){return {reachable:false,reason:"worker_auth_or_connection",status:e instanceof D1PublisherError?e.status:null,predicates:token?predicates(token):null};}
 }
