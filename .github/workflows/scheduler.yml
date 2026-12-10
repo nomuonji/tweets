@@ -45,6 +45,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Initial handover requires the recent authenticated production attestation.
       - name: Execute scheduled drafts using D1 authority
         run: npx tsx -r dotenv/config scripts/d1-publisher-run.ts --activate
         env:
