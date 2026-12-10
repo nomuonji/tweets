@@ -111,7 +111,8 @@ export async function publisherEndpoint(req,db,role){
         NOT EXISTS(SELECT 1 FROM publisher_source_mutations WHERE closed_at_ms IS NULL) AND
         EXISTS(SELECT 1 FROM publisher_snapshots WHERE generation=? AND captured_at>=?) AND
         NOT EXISTS(SELECT 1 FROM publisher_drafts WHERE state='ambiguous') AND
-        NOT EXISTS(SELECT 1 FROM publisher_attempts)`,new Date().toISOString(),b.epoch,b.generation,b.generation,new Date(Date.now()-300000).toISOString());
+        NOT EXISTS(SELECT 1 FROM publisher_attempts) AND
+        EXISTS(SELECT 1 FROM publisher_handover_attestations WHERE guard_version='publisher-source-fence-v1' AND verified_at>=?)`,new Date().toISOString(),b.epoch,b.generation,b.generation,new Date(Date.now()-300000).toISOString(),new Date(Date.now()-1800000).toISOString());
       if(r.meta.changes!==1)return response({error:"activation_precondition_failed"},409);
       return response({ok:true,control:await mode(db)});
     }
