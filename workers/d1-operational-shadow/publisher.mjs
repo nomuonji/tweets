@@ -46,7 +46,11 @@ async function snapshot(db,b){
     prep(db,"INSERT INTO publisher_snapshots VALUES(?,?,?,?,?,?)",b.id,b.generation,b.capturedAt,b.accounts.length,b.drafts.length,b.receipts.length),
     prep(db,`INSERT INTO publisher_accounts(id,account_json,credential_box,source_revision,enabled,character_version,last_slot_ms,dirty)
     SELECT json_extract(value,'$.id'),json_extract(value,'$.account'),json_extract(value,'$.credentialBox'),json_extract(value,'$.revision'),json_extract(value,'$.enabled'),json_extract(value,'$.version'),json_extract(value,'$.lastSlot'),0 FROM json_each(?) WHERE 1
-    ON CONFLICT(id) DO UPDATE SET account_json=excluded.account_json,credential_box=excluded.credential_box,source_revision=excluded.source_revision,
+    ON CONFLICT(id) DO UPDATE SET account_json=CASE WHEN publisher_accounts.credential_box IS NOT NULL AND COALESCE(json_extract(publisher_accounts.account_json,'$.credentialUpdatedMs'),0)>COALESCE(json_extract(excluded.account_json,'$.credentialUpdatedMs'),0)
+    THEN json_set(excluded.account_json,'$.credentialUpdatedMs',json_extract(publisher_accounts.account_json,'$.credentialUpdatedMs'),'$.credentialExpiresMs',json_extract(publisher_accounts.account_json,'$.credentialExpiresMs'))
+    ELSE excluded.account_json END,
+    credential_box=CASE WHEN publisher_accounts.credential_box IS NOT NULL AND COALESCE(json_extract(publisher_accounts.account_json,'$.credentialUpdatedMs'),0)>COALESCE(json_extract(excluded.account_json,'$.credentialUpdatedMs'),0)
+    THEN publisher_accounts.credential_box ELSE COALESCE(excluded.credential_box,publisher_accounts.credential_box) END,source_revision=excluded.source_revision,
     enabled=excluded.enabled,character_version=excluded.character_version,last_slot_ms=CASE WHEN publisher_accounts.last_slot_ms IS NULL THEN excluded.last_slot_ms WHEN excluded.last_slot_ms IS NULL THEN publisher_accounts.last_slot_ms ELSE MAX(publisher_accounts.last_slot_ms,excluded.last_slot_ms) END,dirty=0
     WHERE excluded.source_revision>=publisher_accounts.source_revision`,accounts),
     prep(db,"UPDATE publisher_accounts SET enabled=0,dirty=1 WHERE id NOT IN (SELECT json_extract(value,'$.id') FROM json_each(?))",accounts),
@@ -78,6 +82,11 @@ export async function publisherEndpoint(req,db,role){
         db.prepare("SELECT generation,(SELECT count(*) FROM publisher_source_mutations WHERE closed_at_ms IS NULL) AS open_mutations FROM publisher_source_clock"),
       ]);
       return response({control:control.results[0],accounts:accounts.results[0],drafts:drafts.results,attempts:attempts.results,lastSnapshot:last.results[0]??null,source:clock.results[0]});
+    }
+    if(role==="refresh"&&p==="/v1/publisher/managed-accounts"&&req.method==="GET"){
+      const c=await mode(db);
+      const rows=await all(db,"SELECT id FROM publisher_accounts WHERE enabled=1 AND credential_box IS NOT NULL ORDER BY id");
+      return response({control:c,ids:c.mode==="active"?rows.map(r=>r.id):[]});
     }
     if(role==="source"){
       if(p==="/v1/publisher/mutation/begin"&&req.method==="POST"){
@@ -120,6 +129,13 @@ export async function publisherEndpoint(req,db,role){
       // Only the scheduled runtime role can receive encrypted credential boxes.
       const rows=await all(db,"SELECT id,account_json,credential_box,character_version,last_slot_ms,enabled,dirty FROM publisher_accounts WHERE enabled=1 ORDER BY id");
       return response({control:await mode(db),items:rows.map(a=>({...a,account:JSON.parse(a.account_json),account_json:undefined}))});
+    }
+    if(p==="/v1/publisher/credential/refresh"&&req.method==="POST"){
+      const b=await body(req);if(!validId(b.accountId)||!str(b.oldBox,40000)||!str(b.newBox,40000)||!b.newBox||!int(b.refreshedMs)||!int(b.expiresMs)||b.refreshedMs>Date.now()+60000||b.expiresMs<=b.refreshedMs+3600000)return response({error:"invalid_credential_refresh"},400);
+      const r=await run(db,"UPDATE publisher_accounts SET credential_box=?,account_json=json_set(account_json,'$.credentialUpdatedMs',?,'$.credentialExpiresMs',?) WHERE id=? AND enabled=1 AND dirty=0 AND credential_box=? AND COALESCE(json_extract(account_json,'$.credentialUpdatedMs'),0)<? AND EXISTS(SELECT 1 FROM publisher_control WHERE id=1 AND mode='active')",b.newBox,b.refreshedMs,b.expiresMs,b.accountId,b.oldBox,b.refreshedMs);
+      if(r.meta.changes===1)return response({ok:true});
+      const existing=await first(db,"SELECT credential_box FROM publisher_accounts WHERE id=?",b.accountId);
+      return response({ok:existing?.credential_box===b.newBox},existing?.credential_box===b.newBox?200:409);
     }
     if(p==="/v1/publisher/skip"&&req.method==="POST"){
       const b=await body(req);if(!validId(b.accountId)||!int(b.slotMs)||!int(b.epoch)||b.slotMs>=Date.now()-21600000)return response({error:"invalid_skip"},400);

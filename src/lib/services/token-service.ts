@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import { AccountDoc } from "@/lib/types";
 import { getAccounts } from "./firestore.server";
 import { adminDb } from "@/lib/firebase/admin";
+import { d1Request,type PublisherControl } from "./d1-runtime-client";
 
 const X_TOKEN_ENDPOINT = "https://api.twitter.com/2/oauth2/token";
 
@@ -74,7 +75,9 @@ async function refreshAccount(account: AccountDoc) {
 }
 
 export async function refreshExpiringTokens() {
-  const accounts = await getAccounts();
+  const managed=await d1Request<{control:PublisherControl;ids:string[]}>("managed-accounts");
+  const excluded=new Set(managed.ids);
+  const accounts = (await getAccounts()).filter(a=>!excluded.has(a.id));
   const now = DateTime.utc();
 
   for (const account of accounts) {
@@ -108,7 +111,7 @@ export async function refreshExpiringTokens() {
       );
 
     } catch (error) {
-      console.error("[Tokens] Failed to refresh account token", account.id, error);
+      console.error("[Tokens] Failed to refresh account token", account.id);
     }
   }
 }

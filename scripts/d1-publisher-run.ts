@@ -2,6 +2,7 @@
 // Firestore publishing fallback, including if the D1 request fails.
 import { d1Request,type PublisherState } from "@/lib/services/d1-runtime-client";
 import { openCredential } from "@/lib/services/d1-credential-box";
+import { refreshD1PublisherCredentials } from "@/lib/services/d1-token-refresh";
 import { executeD1Schedules } from "@/lib/services/d1-publisher-service";
 type Readiness={lastSnapshot:{captured_at:string}|null;source:{generation:number;open_mutations:number};accounts:{enabled:number;credential_ready:number;dirty:number}};
 async function shadowSnapshot(){
@@ -55,6 +56,11 @@ async function main(){
   // this cycle's posting. Staging and compatibility mirror run afterwards.
   const result=await executeD1Schedules();
   console.log(JSON.stringify({mode:"d1",...result}));
+  try{
+    const refresh=await refreshD1PublisherCredentials();
+    console.log(JSON.stringify({operation:"d1_credential_refresh",...refresh}));
+    if(refresh.failed.length)process.exitCode=1;
+  }catch{console.warn("D1 credential refresh unavailable");process.exitCode=1;}
   try{
     const status=await d1Request<Readiness>("readiness");
     const {mirrorPublisherReceipts,snapshotPublisher}=await import("@/lib/services/d1-publisher-source");
