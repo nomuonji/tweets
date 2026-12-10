@@ -26,6 +26,9 @@ concurrency:
 jobs:
   run:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_repository.full_name == github.repository))
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,4 +60,10 @@ jobs:
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
           THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          TIMEZONE: ${{ secrets.TIMEZONE }}
+
+      - name: Rehearse D1 publisher snapshot (no posting)
+        run: npx tsx -r dotenv/config scripts/d1-publisher-run.ts --shadow
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           TIMEZONE: ${{ secrets.TIMEZONE }}
