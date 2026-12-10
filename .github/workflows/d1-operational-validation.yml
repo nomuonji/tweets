@@ -1,0 +1,41 @@
+name: D1 Operational Validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - "db/d1/operational/**"
+      - "workers/d1-operational-shadow/**"
+      - "scripts/d1-operational-shadow.ts"
+      - "scripts/test-d1-operational-shadow.py"
+      - "scripts/test-d1-shadow-oidc.mjs"
+      - "scripts/check-d1-shadow-live.mjs"
+      - ".github/workflows/d1-operational-validation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: SQLite regression
+        run: python3 scripts/test-d1-operational-shadow.py
+      - name: OIDC signature and claim regression
+        run: node scripts/test-d1-shadow-oidc.mjs
+  live-read-only:
+    if: github.ref == 'refs/heads/main'
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read-only D1 workload identity smoke test
+        run: node scripts/check-d1-shadow-live.mjs

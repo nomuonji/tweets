@@ -1,0 +1,23 @@
+// Only the trusted workflow uses its short-lived workload identity. Do not log tokens or draft text.
+import assert from "node:assert/strict";
+const base="https://tweets-operational-shadow.youfree731.workers.dev";
+const anonymous=await fetch(base+"/v1/shadow/status",{redirect:"error"});
+assert.equal(anonymous.status,401);
+const requestUrl=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+requestUrl.searchParams.set("audience",base);
+const issued=await fetch(requestUrl,{headers:{Authorization:"Bearer "+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:"error"});
+assert.equal(issued.ok,true,"OIDC issuance failed");
+const {value}=await issued.json();
+assert.equal(typeof value,"string");
+const live=await fetch(base+"/v1/shadow/status",{headers:{Authorization:"Bearer "+value},redirect:"error"});
+assert.equal(live.status,200,"authenticated shadow query failed");
+const data=await live.json();
+assert.equal(data.version,"operational-shadow-oidc-v1");
+assert.equal(data.authority,"firestore");
+assert.equal(data.publishEnabled,false);
+assert.equal(data.overlap,0);
+assert.ok(data.accounts.length>0);
+assert.ok(Number.isInteger(data.draftCount));
+const blocked=await fetch(base+"/v1/shadow/status",{method:"POST",headers:{Authorization:"Bearer "+value},redirect:"error"});
+assert.equal(blocked.status,405);
+console.log(JSON.stringify({status:"ok",draftCount:data.draftCount,accounts:data.accounts.length,receiptCount:data.receiptCount,overlap:data.overlap,publishEnabled:false}));
