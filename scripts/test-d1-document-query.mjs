@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import {compileDocumentQuery} from "../workers/d1-operational-shadow/document-query.mjs";
+const q=compileDocumentQuery({collectionPath:"posts",filters:[{field:"account_id",op:"==",value:"x' OR 1=1"},{field:"status",op:"in",value:["ready","done"]}],orders:[{field:"created_at",direction:"desc"}],after:["2026-12-01","p1"],limit:50});
+assert(!q.sql.includes("x' OR 1=1"));assert(q.params.includes("x' OR 1=1"));assert.deepEqual(q.order,["created_at","__name__"]);
+for(const field of ["name') OR 1=1 --","x;DROP TABLE","__proto__.x[0]"])assert.throws(()=>compileDocumentQuery({collectionPath:"posts",filters:[{field,op:"==",value:"x"}]}));
+assert.throws(()=>compileDocumentQuery({collectionPath:"posts/doc"}));
+const n=compileDocumentQuery({collectionPath:"x",filters:[{field:"a",op:"==",value:null}]});assert(n.sql.includes("='null'"));
+const a=compileDocumentQuery({collectionPath:"x",filters:[{field:"a",op:"array-contains",value:"a"}]});assert(a.sql.includes("json_each("));
+assert.throws(()=>compileDocumentQuery({collectionPath:"x",limit:501}));
+assert.throws(()=>compileDocumentQuery({collectionPath:"x",filters:[{field:"a",op:"raw",value:"x"}]}));
+console.log("Parameterized D1 document query and unsafe input regressions passed.");

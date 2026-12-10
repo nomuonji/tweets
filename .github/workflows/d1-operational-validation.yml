@@ -8,6 +8,8 @@ on:
       - "scripts/d1-operational-shadow.ts"
       - "scripts/test-d1-operational-shadow.py"
       - "scripts/test-d1-publisher.py"
+      - "scripts/test-d1-data-store.py"
+      - "scripts/test-d1-document-query.mjs"
       - "scripts/test-d1-publisher-runtime.ts"
       - "scripts/d1-publisher-run.ts"
       - "src/lib/services/d1-*.ts"
@@ -30,6 +32,10 @@ jobs:
         run: python3 scripts/test-d1-operational-shadow.py
       - name: Atomic publication state machine regression
         run: python3 scripts/test-d1-publisher.py
+      - name: D1 document transaction and query regression
+        run: |
+          python3 scripts/test-d1-data-store.py
+          node scripts/test-d1-document-query.mjs
       - name: OIDC signature and claim regression
         run: node scripts/test-d1-shadow-oidc.mjs
       - uses: actions/setup-node@v4
