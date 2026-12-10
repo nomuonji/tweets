@@ -1,11 +1,13 @@
 import { createHash, createCipheriv, createDecipheriv, hkdfSync } from "node:crypto";
 import { FieldPath, Timestamp, GeoPoint, DocumentReference } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
-import { d1Request } from "@/lib/services/d1-runtime-client";
+import { d1Request, D1PublisherError } from "@/lib/services/d1-runtime-client";
 const RUN="github-"+(process.env.GITHUB_RUN_ID??"manual")+"-"+(process.env.GITHUB_RUN_ATTEMPT??"1");
 const MAX_DOCS=Number(process.env.D1_MIGRATION_MAX_DOCS??8000);
 const MAX_BYTES=Number(process.env.D1_MIGRATION_MAX_BYTES??100000000);
 const MAX_MS=8*60000;
+let stage="begin",activeCollection="";
+const safeError=(error:unknown)=>error instanceof D1PublisherError?`http_${error.status}_${/^[a-z0-9_]{1,80}$/.test(error.kind)?error.kind:"other"}`:error instanceof Error&&/^[a-z_]{1,80}$/.test(error.message)?error.message:error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name)?error.name:"source_or_transport_error";
 const started=Date.now();
 const tag="__tweets_d1_type";
 const hash=(s:string)=>createHash("sha256").update(s,"utf8").digest("hex");
@@ -61,8 +63,18 @@ let complete=true,reason:string|null=null;
 async function submit(collection:string,rows:Row[]){
   if(!rows.length)return;
   const pageId=hash(JSON.stringify(rows.map(r=>[r.id,r.updated,r.hash])));
-  const r=await d1Request<{ok:boolean;verified:number}>("migration/page",{runId:RUN,collection,pageId,rows});
-  if(!r.ok||r.verified!==rows.length)throw Error("readback_mismatch");
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      const r=await d1Request<{ok:boolean;verified:number}>("migration/page",{runId:RUN,collection,pageId,rows});
+      if(!r.ok||r.verified!==rows.length)throw Error("readback_mismatch");
+      return;
+    }catch(error){
+      const transient=error instanceof D1PublisherError?[429,500,502,503,504].includes(error.status):error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name);
+      if(!transient||attempt===2)throw error;
+      console.warn(JSON.stringify({collection,stage:"page_retry",attempt:attempt+1,error:safeError(error)}));
+      await new Promise(r=>setTimeout(r,1000*(attempt+1)));
+    }
+  }
 }
 async function main(){
   await d1Request("migration/begin",{runId:RUN});
@@ -82,6 +94,7 @@ async function main(){
   const coverage=new Map(items.map(x=>[x.collection_path,x]));
   const statusRows:{path:string;source:number;copied:number;complete:boolean}[]=[];
   for(const c of pending){
+    activeCollection=c.path;stage="source_count";
     if(total>=MAX_DOCS||bytes>=MAX_BYTES||Date.now()-started>MAX_MS){complete=false;reason="bounded_run_budget";break;}
     const sourceCount=(await c.count().get()).data().count;
     const prior=coverage.get(c.path);
@@ -98,11 +111,12 @@ async function main(){
     }
     let count=0,exhausted=false;
     for(;;){
-      const pageLimit=Math.min(200,MAX_DOCS-total-count);
+      const pageLimit=Math.min(100,MAX_DOCS-total-count);
       if(pageLimit<=0||Date.now()-started>MAX_MS||bytes>=MAX_BYTES){complete=false;reason="bounded_run_budget";break;}
       let query=c.orderBy(FieldPath.documentId()).limit(pageLimit);
       if(cursor)query=query.startAfter(cursor);
-      const snap=await query.get();
+      stage="source_read";const snap=await query.get();
+      stage="encode_and_copy";
       if(!snap.size){exhausted=true;break;}
       let rows:Row[]=[],pageBytes=0;
       for(const doc of snap.docs){
@@ -111,7 +125,7 @@ async function main(){
         const payload=JSON.stringify(encode(c.path==="accounts"?protectedAccount(doc.ref.path,data,updated):data));
         const size=Buffer.byteLength(payload,"utf8");
         if(size>900000)throw Error("document_exceeds_migration_body_limit");
-        if(rows.length&&(pageBytes+size>650000||rows.length>=180)){await submit(c.path,rows);rows=[];pageBytes=0;}
+        if(rows.length&&(pageBytes+size>300000||rows.length>=80)){await submit(c.path,rows);rows=[];pageBytes=0;}
         rows.push({id:doc.id,payload,hash:hash(payload),updated,created});
         pageBytes+=size;bytes+=size;count++;
       }
@@ -120,7 +134,7 @@ async function main(){
       if(snap.size<pageLimit){exhausted=true;break;}
     }
     // A manifest describes this run's verified suffix, not the entire collection.
-    await d1Request("migration/collection",{runId:RUN,collection:c.path,count});
+    stage="collection_manifest";await d1Request("migration/collection",{runId:RUN,collection:c.path,count});
     total+=count;collections++;
     const finalSourceCount=(await c.count().get()).data().count;
     const {items:latest}=await d1Request<{items:{collection_path:string;count:number;last_id:string}[]}>("migration/coverage");
@@ -135,9 +149,9 @@ async function main(){
   console.log(JSON.stringify({operation:"document_migration_resume",rootCount:root.length,knownPaths:pending.length,completedPaths:statusRows.filter(r=>r.complete).length,newlyVerified:total,bytes,fullyCovered,reason,result}));
   if(!fullyCovered)process.exitCode=1;
 }
-main().catch(async()=>{
+main().catch(async(error:unknown)=>{
   // Do not log exception bodies containing Firestore payload or credentials.
-  console.error("D1 document migration failed; verified pages retained; live publisher unaffected.");
+  console.error(JSON.stringify({message:"D1 document migration failed; verified pages retained; live publisher unaffected.",collection:activeCollection,stage,error:safeError(error)}));
   try{await d1Request("migration/finish",{runId:RUN,status:"partial",collections,count:total,scope:"shadow",reason:"validation_or_source_failure"});}catch{}
   process.exitCode=1;
 });
