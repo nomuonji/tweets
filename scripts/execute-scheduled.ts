@@ -1,7 +1,10 @@
+import { d1Request,type PublisherState } from "@/lib/services/d1-runtime-client";
 import { DateTime } from "luxon";
 import { executeDueSchedules } from "@/lib/services/scheduler-service";
 
 async function main() {
+  const authority=await d1Request<PublisherState>("state");
+  if(authority.control.mode!=="shadow")throw Error("Legacy publishing disabled: D1 owner is active or paused.");
   const result = await executeDueSchedules(DateTime.utc().toISO());
   console.log("Schedule execution result", JSON.stringify(result, null, 2));
 
