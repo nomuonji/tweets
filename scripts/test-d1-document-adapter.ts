@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import {FieldValue,Timestamp,GeoPoint,FieldPath} from "firebase-admin/firestore";
+import {D1Store,D1Conflict} from "@/lib/d1/firestore-compat";
+import {encodeValue,decodeValue,setDocument,updateDocument} from "@/lib/d1/document-codec";
+async function main(){
+  const source={s:"原文",t:new Timestamp(1700000000,123456789),geo:new GeoPoint(1,2),bytes:Buffer.from([1,2]),arr:[null,true],__tweets_d1_type:"user key"};
+  const decoded=decodeValue(encodeValue(source),p=>p);assert.deepEqual(decoded,source);
+  const merged=setDocument({nested:{a:1,b:2},n:2,arr:["a"]},{nested:{b:3},n:FieldValue.increment(2),arr:FieldValue.arrayUnion("a","b")},true);
+  assert.deepEqual(merged,{nested:{a:1,b:3},n:4,arr:["a","b"]});
+  assert.deepEqual(updateDocument(merged,{"nested.a":FieldValue.delete(),arr:FieldValue.arrayRemove("a")}),{nested:{b:3},n:4,arr:["b"]});
+  const rows=new Map<string,{id:string;payload_json:string;revision:string;created_at:string;updated_at:string}>();
+  let generation=0;const now="2026-12-11T00:00:00.000Z";let conflictOnce=false,callbacks=0;
+  const store=new D1Store(async <T>(path:string,body?:unknown)=>{
+    const b=body as {collectionPath?:string;id?:string;limit?:number;offset?:number;checks?:{collections:{path:string;generation:number}[]};mutations?:{path:string;id:string;op:string;payload?:string;createdAt?:string}[]};
+    if(path==="status")return {control:{mode:"active",epoch:1}} as T;
+    if(path==="get")return {generation,row:rows.get(b.collectionPath+"/"+b.id)??null} as T;
+    if(path==="query")return {generation,rows:Array.from(rows.values()).slice(b.offset??0,(b.offset??0)+(b.limit??200)),order:["__name__"]} as T;
+    if(path==="commit"){
+      if(conflictOnce){conflictOnce=false;generation++;throw new D1Conflict();}
+      for(const c of b.checks!.collections)if(c.generation!==generation)throw new D1Conflict();
+      for(const m of b.mutations!){const key=m.path+"/"+m.id;if(m.op==="delete")rows.delete(key);else rows.set(key,{id:m.id,payload_json:m.payload!,revision:b.id!,created_at:m.createdAt!,updated_at:now});generation++;}
+      return {ok:true,updatedAt:now} as T;
+    }
+    throw Error("Unexpected route");
+  });
+  const r=store.collection("test").doc("a");await r.create({count:1});assert.equal((await r.get()).get("count"),1);
+  conflictOnce=true;
+  await store.runTransaction(async tx=>{callbacks++;const d=await tx.get(r);if(!("data" in d))throw Error("expected document");tx.update(r,{count:Number(d.data()?.count)+1});});
+  assert.equal(callbacks,2);assert.equal((await r.get()).get("count"),2);
+  assert.deepEqual(store.collection("test").where(FieldPath.documentId(),"==","a").spec.filters,[{field:"__name__",op:"==",value:"a"}]);
+  const batch=store.batch();batch.set(r,{count:FieldValue.increment(3)},{merge:true});batch.update(r,{extra:"ok"});await batch.commit();
+  assert.deepEqual((await r.get()).data(),{count:5,extra:"ok"});
+  await r.delete();assert.equal((await r.get()).exists,false);
+  console.log("D1 document adapter regressions: typed values, field transforms, transaction retry, batch and document ID.");
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

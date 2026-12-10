@@ -13,6 +13,8 @@ on:
       - "scripts/test-d1-publisher-runtime.ts"
       - "scripts/d1-publisher-run.ts"
       - "src/lib/services/d1-*.ts"
+      - "src/lib/d1/**"
+      - "scripts/test-d1-document-adapter.ts"
       - "src/app/api/d1-publisher-readiness/**"
       - "scripts/test-d1-shadow-oidc.mjs"
       - "scripts/check-d1-shadow-live.mjs"
@@ -44,6 +46,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
+      - name: D1 document adapter contract
+        run: npx tsx scripts/test-d1-document-adapter.ts
       - name: D1-only publisher runtime and lost-response regression
         run: npx tsx scripts/test-d1-publisher-runtime.ts
   live-read-only:

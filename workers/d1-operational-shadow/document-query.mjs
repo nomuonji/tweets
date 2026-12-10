@@ -75,10 +75,13 @@ export function compileDocumentQuery(input,table="data_documents"){
     clauses.push("("+groups.join(" OR ")+")");
   }
   const limit=input.limit??200,offset=input.offset??0;
-  if(!Number.isSafeInteger(limit)||limit<1||limit>500||!Number.isSafeInteger(offset)||offset<0||offset>50000)throw Error("invalid_limit");
+  if(!Number.isSafeInteger(limit)||limit<1||limit>(input.count===true?50000:500)||!Number.isSafeInteger(offset)||offset<0||offset>50000)throw Error("invalid_limit");
   if(params.length+2>100)throw Error("parameter_budget");
   const where=clauses.join(" AND "),ordering=order.map(o=>o.expr+" "+o.direction.toUpperCase()).join(",");
   const select=table==="document_shadow"?"id,payload_json,source_update_time AS revision,source_create_time AS created_at,source_update_time AS updated_at":"id,payload_json,revision,created_at,updated_at";
-  if(input.count===true)return {sql:"SELECT COUNT(*) AS count FROM (SELECT id FROM "+table+" WHERE "+where+" ORDER BY "+ordering+" LIMIT ? OFFSET ?)",params:[...params,limit,offset],order:order.map(o=>o.field)};
+  if(input.count===true){
+    if(input.limit===undefined&&offset===0)return {sql:"SELECT COUNT(*) AS count FROM "+table+" WHERE "+where,params,order:order.map(o=>o.field)};
+    return {sql:"SELECT COUNT(*) AS count FROM (SELECT id FROM "+table+" WHERE "+where+" ORDER BY "+ordering+" LIMIT ? OFFSET ?)",params:[...params,input.limit??-1,offset],order:order.map(o=>o.field)};
+  }
   return {sql:"SELECT "+select+" FROM "+table+" WHERE "+where+" ORDER BY "+ordering+" LIMIT ? OFFSET ?",params:[...params,limit,offset],order:order.map(o=>o.field)};
 }
