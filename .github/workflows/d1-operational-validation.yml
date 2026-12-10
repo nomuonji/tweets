@@ -8,6 +8,7 @@ on:
       - "scripts/d1-operational-shadow.ts"
       - "scripts/test-d1-operational-shadow.py"
       - "scripts/test-d1-publisher.py"
+      - "scripts/test-d1-publisher-runtime.ts"
       - "scripts/d1-publisher-run.ts"
       - "src/lib/services/d1-*.ts"
       - "src/app/api/d1-publisher-readiness/**"
@@ -37,6 +38,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
+      - name: D1-only publisher runtime and lost-response regression
+        run: npx tsx scripts/test-d1-publisher-runtime.ts
   live-read-only:
     if: github.ref == 'refs/heads/main'
     needs: tests

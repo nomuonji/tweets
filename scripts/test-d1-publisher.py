@@ -1,15 +1,18 @@
 import sqlite3
+import time
 import unittest
 from pathlib import Path
 
 SCHEMA=Path(__file__).resolve().parents[1]/"db/d1/operational/0002_publisher.sql"
-NOW=1796929200000
+NOW=int(time.time()*1000)
 class PublisherTest(unittest.TestCase):
     def setUp(self):
         self.db=sqlite3.connect(":memory:")
         self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.executescript(SCHEMA.read_text())
-        self.db.executescript(SCHEMA.read_text())
+        for _ in range(2):
+            self.db.executescript(SCHEMA.read_text())
+            self.db.executescript((SCHEMA.parent/"0003_source_fence.sql").read_text())
+            self.db.executescript((SCHEMA.parent/"0004_checkpoint_guard.sql").read_text())
         self.db.execute("INSERT INTO publisher_accounts VALUES(?,?,?,?,?,?,?,?)",("a","{}","fixture-encrypted","r1",1,2,None,0))
         self.add("d1","one")
         self.add("d2","two")
@@ -59,4 +62,21 @@ class PublisherTest(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError): self.receipt("t",text="wrong")
         self.assertEqual(self.db.execute("SELECT count(*) FROM publisher_outbox").fetchone()[0],0)
         self.assertEqual(self.db.execute("SELECT state FROM publisher_drafts WHERE id='d1'").fetchone()[0],"publishing")
+    def test_source_mutation_blocks_claim_and_stale_snapshot(self):
+        self.activate()
+        self.db.execute("INSERT INTO publisher_source_mutations(id,account_id,draft_id,opened_at_ms) VALUES('m','a','d1',?)",(NOW,))
+        self.assertEqual(self.db.execute("SELECT dirty FROM publisher_accounts").fetchone()[0],1)
+        with self.assertRaises(sqlite3.IntegrityError): self.claim("t")
+        with self.assertRaises(sqlite3.IntegrityError): self.db.execute("INSERT INTO publisher_snapshots VALUES('s',1,'now',1,2,0)")
+        self.db.execute("UPDATE publisher_source_mutations SET closed_at_ms=?",(NOW,))
+        with self.assertRaises(sqlite3.IntegrityError): self.db.execute("INSERT INTO publisher_snapshots VALUES('s',0,'now',1,2,0)")
+        self.db.execute("INSERT INTO publisher_snapshots VALUES('s',1,'now',1,2,0)")
+    def test_source_mutation_cannot_edit_claimed_draft(self):
+        self.activate(); self.claim("t")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO publisher_source_mutations(id,account_id,draft_id,opened_at_ms) VALUES('m','a','d1',?)",(NOW,))
+    def test_checkpoint_cannot_send_after_lease_expiry(self):
+        self.activate();self.claim("t")
+        self.db.execute("UPDATE publisher_attempts SET lease_until_ms=1 WHERE id='t'")
+        with self.assertRaises(sqlite3.IntegrityError): self.checkpoint("t")
 if __name__=="__main__": unittest.main()
