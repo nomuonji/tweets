@@ -34,6 +34,8 @@ class OperationalShadowTest(unittest.TestCase):
         self.db.execute("INSERT INTO publish_receipts_shadow VALUES(?,?,?,?,?,?,?)",("post-1","a","draft-1","p","now","text","now"))
         self.assertEqual(self.db.execute("SELECT count(*) FROM drafts_shadow d JOIN publish_receipts_shadow p ON p.source_draft_id=d.id").fetchone()[0],1)
     def test_reject_invalid_json(self):
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises((sqlite3.IntegrityError, sqlite3.OperationalError)):
+            # Generated JSON index evaluation can reject malformed JSON before the CHECK.
             self.db.execute("INSERT INTO drafts_shadow(id,payload_json,source_update_time,source_create_time) VALUES('a','not-json','now','now')")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM drafts_shadow").fetchone()[0],0)
 if __name__=="__main__": unittest.main()
