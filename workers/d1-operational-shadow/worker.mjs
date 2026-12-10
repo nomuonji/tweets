@@ -24,8 +24,8 @@ export function validClaims(c,now){
     c.exp>now && c.iat<=now+30 && c.nbf<=now+30 && c.exp>c.iat && c.exp-c.iat<=600;
 }
 export async function verifyGitHubToken(token,loadKeys=async()=>{
-  const r=await fetch(JWKS,{redirect:"error",headers:{Accept:"application/json"}});
-  if(!r.ok)throw new Error("JWKS unavailable");return (await r.json()).keys;
+  const r=await fetch(JWKS,{redirect:"manual",headers:{Accept:"application/json"}});
+  if(r.status!==200)throw new Error("JWKS unavailable");return (await r.json()).keys;
 },now=Math.floor(Date.now()/1000)){
   try{
     if(typeof token!=="string"||token.length>12000)return false;
