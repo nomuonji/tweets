@@ -23,6 +23,10 @@ export async function documentMigrationEndpoint(req,db,role){
     ]);
     return response({collections:r[0].results,runs:r[1].results,authority:"shadow"});
   }
+  if(path.endsWith("/coverage")&&req.method==="GET"&&role==="migration"){
+    const r=await db.prepare("SELECT collection_path,COUNT(*) AS count,MAX(id) AS last_id FROM document_shadow GROUP BY collection_path").all();
+    return response({items:r.results});
+  }
   if(role!=="migration"||req.method!=="POST")return response({error:"forbidden"},403);
   try{
     const b=await body(req);
@@ -34,7 +38,7 @@ export async function documentMigrationEndpoint(req,db,role){
     const state=await first(db,"SELECT status FROM document_migration_runs WHERE id=?",b.runId);
     if(!state||state.status!=="running")return response({error:"run_not_open"},409);
     if(path.endsWith("/page")){
-      if(!pathOk(b.collection)||!runOk(b.pageId)||!Array.isArray(b.rows)||b.rows.length<1||b.rows.length>50)return response({error:"invalid_page"},400);
+      if(!pathOk(b.collection)||!runOk(b.pageId)||!Array.isArray(b.rows)||b.rows.length<1||b.rows.length>200)return response({error:"invalid_page"},400);
       const ids=new Set();
       for(const row of b.rows){
         if(!row||typeof row.id!=="string"||!ID.test(row.id)||ids.has(row.id)||typeof row.payload!=="string"||!dateOk(row.updated)||!dateOk(row.created)||!(/^[0-9a-f]{64}$/.test(row.hash))||await hash(row.payload)!==row.hash)return response({error:"invalid_row"},400);

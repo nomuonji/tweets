@@ -66,28 +66,44 @@ async function submit(collection:string,rows:Row[]){
 }
 async function main(){
   await d1Request("migration/begin",{runId:RUN});
-  // Root order puts the remaining operational authorization and inventory
-  // first; high-volume research is deliberately last to reserve quota.
   const root=await adminDb.listCollections();
-  const priority=["accounts","drafts","buzz_fallback_packets","buzz_harness_runs","agent_operations","posts","settings","products","owned_content_sources","owned_content_items","external_posts","external_post_observations"];
-  const rank=(s:string)=>{const i=priority.indexOf(s);return i===-1?9.5:i;};
-  const pending=root.slice().sort((a,b)=>rank(a.id)-rank(b.id)||a.id.localeCompare(b.id));
-  const rootCount=root.length;
-  // Explicitly discover nested collection paths for known parent collections.
-  // Leaf-root coverage is verified separately; no claim of full graph until
-  // the comprehensive nested path audit has been completed.
-  const nestedParents=new Set(["accounts","strategy_preparation","products","owned_content_sources","owned_content_items","buzz_harness_runs"]);
-  while(pending.length){
+  const knownParents=new Set(["accounts","strategy_preparation","operator_contexts","products","owned_content_sources","owned_content_items","buzz_harness_runs"]);
+  const pending=root.slice();
+  // Discover nested paths even for already-copied parents, including missing
+  // parent documents returned by listDocuments. No document payload is logged.
+  for(const c of root.filter(c=>knownParents.has(c.id))){
+    const refs=await c.listDocuments();
+    for(const ref of refs)pending.push(...await ref.listCollections());
+  }
+  const priority=["accounts","drafts","buzz_fallback_packets","buzz_harness_runs","external_posts","external_post_observations","posts"];
+  const rank=(c:FirebaseFirestore.CollectionReference)=>{const i=priority.indexOf(c.path);return i<0?(c.path.includes("/")?6.5:7):i;};
+  pending.sort((a,b)=>rank(a)-rank(b)||a.path.localeCompare(b.path));
+  const {items}=await d1Request<{items:{collection_path:string;count:number;last_id:string}[]}>("migration/coverage");
+  const coverage=new Map(items.map(x=>[x.collection_path,x]));
+  const statusRows:{path:string;source:number;copied:number;complete:boolean}[]=[];
+  for(const c of pending){
     if(total>=MAX_DOCS||bytes>=MAX_BYTES||Date.now()-started>MAX_MS){complete=false;reason="bounded_run_budget";break;}
-    const c=pending.shift()!;
     const sourceCount=(await c.count().get()).data().count;
-    if(sourceCount>MAX_DOCS-total){complete=false;reason="collection_exceeds_remaining_budget";console.log(JSON.stringify({skippedCollection:c.path,sourceCount,reason}));continue;}
-    let count=0,cursor:string|undefined;
+    const prior=coverage.get(c.path);
+    let cursor:string|undefined,base=0;
+    if(prior?.last_id){
+      // Resume only a verified prefix with matching source membership count.
+      const prefix=(await c.where(FieldPath.documentId(),"<=",prior.last_id).count().get()).data().count;
+      if(prefix===prior.count){cursor=prior.last_id;base=prefix;}
+      else console.log(JSON.stringify({collection:c.path,reason:"prefix_membership_changed_recheck",sourcePrefix:prefix,d1Prefix:prior.count}));
+    }
+    if(base===sourceCount){
+      statusRows.push({path:c.path,source:sourceCount,copied:base,complete:true});
+      continue;
+    }
+    let count=0,exhausted=false;
     for(;;){
-      let query=c.orderBy(FieldPath.documentId()).limit(50);
+      const pageLimit=Math.min(200,MAX_DOCS-total-count);
+      if(pageLimit<=0||Date.now()-started>MAX_MS||bytes>=MAX_BYTES){complete=false;reason="bounded_run_budget";break;}
+      let query=c.orderBy(FieldPath.documentId()).limit(pageLimit);
       if(cursor)query=query.startAfter(cursor);
       const snap=await query.get();
-      if(!snap.size)break;
+      if(!snap.size){exhausted=true;break;}
       let rows:Row[]=[],pageBytes=0;
       for(const doc of snap.docs){
         const updated=rev(doc.updateTime),created=rev(doc.createTime);
@@ -95,27 +111,29 @@ async function main(){
         const payload=JSON.stringify(encode(c.path==="accounts"?protectedAccount(doc.ref.path,data,updated):data));
         const size=Buffer.byteLength(payload,"utf8");
         if(size>900000)throw Error("document_exceeds_migration_body_limit");
-        if(rows.length&&(pageBytes+size>700000||rows.length>=40)){await submit(c.path,rows);rows=[];pageBytes=0;}
+        if(rows.length&&(pageBytes+size>650000||rows.length>=180)){await submit(c.path,rows);rows=[];pageBytes=0;}
         rows.push({id:doc.id,payload,hash:hash(payload),updated,created});
         pageBytes+=size;bytes+=size;count++;
-        if(nestedParents.has(c.id)){
-          const sub=await doc.ref.listCollections();
-          pending.push(...sub);
-        }
       }
       await submit(c.path,rows);
       cursor=snap.docs[snap.docs.length-1].id;
-      if(snap.size<50)break;
-      if(bytes>=MAX_BYTES||Date.now()-started>MAX_MS){complete=false;reason="bounded_run_budget";break;}
+      if(snap.size<pageLimit){exhausted=true;break;}
     }
-    if(count!==sourceCount){complete=false;reason="source_membership_changed_or_budget";console.log(JSON.stringify({collection:c.path,sourceCount,copied:count,reason}));break;}
+    // A manifest describes this run's verified suffix, not the entire collection.
     await d1Request("migration/collection",{runId:RUN,collection:c.path,count});
     total+=count;collections++;
-    console.log(JSON.stringify({collection:c.path,sourceCount,verified:count,bytesSoFar:bytes}));
+    const finalSourceCount=(await c.count().get()).data().count;
+    const {items:latest}=await d1Request<{items:{collection_path:string;count:number;last_id:string}[]}>("migration/coverage");
+    const actual=latest.find(x=>x.collection_path===c.path)?.count??0;
+    const done=(exhausted||base+count===sourceCount)&&finalSourceCount===actual;
+    statusRows.push({path:c.path,source:finalSourceCount,copied:actual,complete:done});
+    console.log(JSON.stringify({collection:c.path,sourceCount:finalSourceCount,copied:actual,newlyVerified:count,complete:done,bytesSoFar:bytes}));
+    if(!done){complete=false;reason=reason??"source_membership_or_budget";}
   }
-  const result=await d1Request("migration/finish",{runId:RUN,status:complete?"verified":"partial",collections,count:total,scope:"root collections plus explicit nested-parent discovery; shadow only",reason});
-  console.log(JSON.stringify({operation:"document_migration",rootCount,collections,total,bytes,complete,reason,result}));
-  if(!complete)process.exitCode=1;
+  const fullyCovered=statusRows.length===pending.length&&statusRows.every(r=>r.complete);
+  const result=await d1Request("migration/finish",{runId:RUN,status:fullyCovered?"verified":"partial",collections,count:total,scope:"historical root + known nested prefix coverage; final delta and unknown nested audit remain",reason:fullyCovered?null:reason});
+  console.log(JSON.stringify({operation:"document_migration_resume",rootCount:root.length,knownPaths:pending.length,completedPaths:statusRows.filter(r=>r.complete).length,newlyVerified:total,bytes,fullyCovered,reason,result}));
+  if(!fullyCovered)process.exitCode=1;
 }
 main().catch(async()=>{
   // Do not log exception bodies containing Firestore payload or credentials.
