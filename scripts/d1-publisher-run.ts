@@ -2,6 +2,7 @@
 // Once active, Firestore is a best-effort staging and read-model dependency,
 // never a fallback publishing authority.
 import { d1Request,type PublisherState } from "@/lib/services/d1-runtime-client";
+import { openCredential } from "@/lib/services/d1-credential-box";
 import { executeD1Schedules } from "@/lib/services/d1-publisher-service";
 type Readiness={lastSnapshot:{captured_at:string}|null;source:{generation:number;open_mutations:number};accounts:{enabled:number;credential_ready:number;dirty:number}};
 async function main(){
@@ -12,7 +13,10 @@ async function main(){
     const {snapshotPublisher}=await import("@/lib/services/d1-publisher-source");
     await snapshotPublisher();
     const status=await d1Request<Readiness>("readiness");
-    console.log(JSON.stringify({mode:"shadow",status}));
+    const accounts=await d1Request<{items:{id:string;credential_box:string}[]}>("accounts");
+    for(const a of accounts.items){const t=openCredential(a.id,a.credential_box);if(!t.access_token||!t.user_id)throw Error("Credential envelope readback failed");}
+    if(accounts.items.length!==status.accounts.enabled||status.accounts.credential_ready!==status.accounts.enabled)throw Error("Credential parity failed");
+    console.log(JSON.stringify({mode:"shadow",status,credentialReadback:accounts.items.length}));
     return;
   }
   if(state.control.mode!=="active")throw Error("D1 publisher authority has not been activated");

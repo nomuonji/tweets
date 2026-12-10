@@ -7,6 +7,10 @@ on:
       - "workers/d1-operational-shadow/**"
       - "scripts/d1-operational-shadow.ts"
       - "scripts/test-d1-operational-shadow.py"
+      - "scripts/test-d1-publisher.py"
+      - "scripts/d1-publisher-run.ts"
+      - "src/lib/services/d1-*.ts"
+      - "src/app/api/d1-publisher-readiness/**"
       - "scripts/test-d1-shadow-oidc.mjs"
       - "scripts/check-d1-shadow-live.mjs"
       - ".github/workflows/d1-operational-validation.yml"
@@ -23,8 +27,16 @@ jobs:
           persist-credentials: false
       - name: SQLite regression
         run: python3 scripts/test-d1-operational-shadow.py
+      - name: Atomic publication state machine regression
+        run: python3 scripts/test-d1-publisher.py
       - name: OIDC signature and claim regression
         run: node scripts/test-d1-shadow-oidc.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
   live-read-only:
     if: github.ref == 'refs/heads/main'
     needs: tests

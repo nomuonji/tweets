@@ -61,6 +61,7 @@ async function snapshot(db,b){
     ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,full_text=excluded.full_text,source_revision=excluded.source_revision,character_version=excluded.character_version,created_at=excluded.created_at,eligible_after_ms=excluded.eligible_after_ms,state=excluded.state
     WHERE publisher_drafts.state IN ('ready','cancelled','failed') AND NOT EXISTS(SELECT 1 FROM publisher_attempts t WHERE t.draft_id=publisher_drafts.id) AND excluded.source_revision>=publisher_drafts.source_revision`,drafts),
     prep(db,`UPDATE publisher_drafts SET state='cancelled' WHERE state='ready' AND id NOT IN (SELECT json_extract(value,'$.id') FROM json_each(?))`,drafts),
+    prep(db,"UPDATE publisher_accounts SET dirty=1 WHERE id IN (SELECT d.account_id FROM publisher_drafts d WHERE d.state='ambiguous' AND NOT EXISTS(SELECT 1 FROM publisher_attempts t WHERE t.draft_id=d.id))"),
   ]);
   return response({ok:true,counts:{accounts:b.accounts.length,drafts:b.drafts.length,receipts:b.receipts.length}});
 }
@@ -106,9 +107,17 @@ export async function publisherEndpoint(req,db,role){
       const rows=await all(db,"SELECT id,account_json,credential_box,character_version,last_slot_ms,enabled,dirty FROM publisher_accounts WHERE enabled=1 ORDER BY id");
       return response({control:await mode(db),items:rows.map(a=>({...a,account:JSON.parse(a.account_json),account_json:undefined}))});
     }
+    if(p==="/v1/publisher/skip"&&req.method==="POST"){
+      const b=await body(req);if(!validId(b.accountId)||!int(b.slotMs)||!int(b.epoch)||b.slotMs>=Date.now()-21600000)return response({error:"invalid_skip"},400);
+      const r=await run(db,"UPDATE publisher_accounts SET last_slot_ms=? WHERE id=? AND enabled=1 AND dirty=0 AND (last_slot_ms IS NULL OR last_slot_ms<?) AND EXISTS(SELECT 1 FROM publisher_control WHERE id=1 AND mode='active' AND epoch=?) AND NOT EXISTS(SELECT 1 FROM publisher_attempts t WHERE t.account_id=? AND t.phase IN ('claimed','publishing','ambiguous'))",b.slotMs,b.accountId,b.slotMs,b.epoch,b.accountId);
+      return response({ok:r.meta.changes===1});
+    }
     if(p==="/v1/publisher/claim"&&req.method==="POST"){
       const b=await body(req);if(!validId(b.id)||!validId(b.accountId)||!int(b.slotMs)||!int(b.epoch))return response({error:"invalid_claim"},400);
       const now=Date.now();
+      const account=await first(db,"SELECT account_json FROM publisher_accounts WHERE id=?",b.accountId);
+      const slot=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(b.slotMs));
+      if(!account||b.slotMs%60000!==0||!(JSON.parse(account.account_json).postSchedule??[]).includes(slot))return response({error:"slot_not_configured"},409);
       const existing=await first(db,"SELECT t.*,d.payload_json FROM publisher_attempts t JOIN publisher_drafts d ON d.id=t.draft_id WHERE t.id=?",b.id);
       if(existing){if(existing.account_id!==b.accountId||existing.slot_ms!==b.slotMs||existing.epoch!==b.epoch)return response({error:"claim_id_conflict"},409);return response({claim:{...existing,draft:JSON.parse(existing.payload_json),payload_json:undefined}});}
       const result=await run(db,`INSERT INTO publisher_attempts(id,epoch,account_id,slot_ms,draft_id,phase,lease_until_ms,started_at_ms)
