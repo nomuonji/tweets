@@ -51,7 +51,7 @@ export function validVercelClaims(c,now){
     c.owner_id===VERCEL_OWNER_ID && c.project_id===VERCEL_PROJECT_ID && c.owner===VERCEL_OWNER &&
     c.project==="tweets" && c.environment==="production" &&
     Number.isInteger(c.exp)&&Number.isInteger(c.iat)&&Number.isInteger(c.nbf)&&
-    c.exp>now && c.iat<=now+30 && c.nbf<=now+30 && c.exp>c.iat && c.exp-c.iat<=3660;
+    c.exp>now && c.iat<=now+30 && c.nbf<=now+30 && c.exp>c.iat && now-c.iat<=3600;
 }
 export async function verifyVercelToken(token,loadKeys=async(issuer)=>{
   const r=await fetch(issuer+"/.well-known/jwks",{redirect:"manual",headers:{Accept:"application/json"}});
