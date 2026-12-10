@@ -1,0 +1,33 @@
+name: D1 Document Migration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/d1-data-migration.yml"
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: tweets-d1-document-migration
+  cancel-in-progress: false
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/d1-document-migration.ts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          D1_MIGRATION_MAX_DOCS: "8000"
+          D1_MIGRATION_MAX_BYTES: "100000000"
