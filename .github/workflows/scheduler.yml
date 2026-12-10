@@ -45,8 +45,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Execute scheduled drafts
-        run: npm run sync:schedules
+      - name: Execute scheduled drafts using D1 authority
+        run: npx tsx -r dotenv/config scripts/d1-publisher-run.ts --activate
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
@@ -62,8 +62,3 @@ jobs:
           THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
           TIMEZONE: ${{ secrets.TIMEZONE }}
 
-      - name: Rehearse D1 publisher snapshot (no posting)
-        run: npx tsx -r dotenv/config scripts/d1-publisher-run.ts --shadow
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          TIMEZONE: ${{ secrets.TIMEZONE }}
