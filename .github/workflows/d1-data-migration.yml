@@ -29,5 +29,5 @@ jobs:
       - run: npx tsx scripts/d1-document-migration.ts
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          D1_MIGRATION_MAX_DOCS: "8000"
+          D1_MIGRATION_MAX_DOCS: "12000"
           D1_MIGRATION_MAX_BYTES: "100000000"
