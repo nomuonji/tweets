@@ -12,6 +12,7 @@ import {
 import { fetchRecentXPosts, publishXPost } from "@/lib/platforms/x";
 import { linkAffiliatePostToProduct } from "./affiliate-tracking-service";
 
+import { firstMatchingDocument, isFirestoreResourceExhausted } from "./scheduler-query";
 import { findDueSlots, selectSlot, SCHEDULE_TIMEZONE } from "./schedule-slots";
 import {
   belongsToCharacterVersion,
@@ -206,35 +207,14 @@ export async function hasDuplicatePost(
   text: string,
 ): Promise<boolean> {
   const windowStart = DateTime.utc().minus({ hours: 24 }).toISO();
-  let snapshot;
-  try {
-    snapshot = await adminDb
-      .collection("posts")
-      .where("account_id", "==", accountId)
-      .where("created_at", ">", windowStart)
-      .get();
-  } catch (error) {
-    // If the composite index is missing, fall back to fetching recent posts
-    // and filtering the time window in memory.
-    console.warn(
-      `[Scheduler] Duplicate-check query failed for account ${accountId}; falling back to in-memory filter.`,
-      error,
-    );
-    const fallbackSnapshot = await adminDb
-      .collection("posts")
-      .where("account_id", "==", accountId)
-      .orderBy("created_at", "desc")
-      .limit(30)
-      .get();
-
-    return fallbackSnapshot.docs.some((doc) => {
-      const data = doc.data() as PostDoc;
-      if (data.created_at < windowStart) return false;
-      return data.text === text;
-    });
-  }
-
-  return snapshot.docs.some((doc) => (doc.data() as PostDoc).text === text);
+  const query = adminDb.collection("posts")
+    .where("account_id", "==", accountId)
+    .where("created_at", ">", windowStart)
+    .orderBy("created_at", "asc");
+  // A missing index or failed read is not proof of absence. Fail closed.
+  return (await firstMatchingDocument<QueryDocumentSnapshot<DocumentData>>(
+    query, (doc) => (doc.data() as PostDoc).text === text,
+  )) !== null;
 }
 
 async function markSlotConsumed(accountId: string, slot: DateTime) {
@@ -283,51 +263,21 @@ async function fetchNextDraft(
   accountId: string,
   characterVersion: number,
 ): Promise<DraftDoc | null> {
-  try {
-    const snapshot = await adminDb
-      .collection("drafts")
-      .where("target_account_id", "==", accountId)
-      .where("status", "in", ["scheduled", "draft"])
-      .orderBy("created_at", "asc")
-      .get();
-    const now = DateTime.utc();
-    const candidate = snapshot.docs
-      .map((doc) => mapDraft(doc))
-      .filter((draft) => {
-        if (!draft.next_publish_attempt_at) return true;
-        const retryAt = DateTime.fromISO(draft.next_publish_attempt_at);
-        return !retryAt.isValid || retryAt <= now;
-      })
-      .find((draft) => belongsToCharacterVersion(draft, characterVersion));
-    return candidate ?? null;
-  } catch (error) {
-    // The `status in [...] + orderBy` combination needs a composite index. If it
-    // is missing, fall back to an unordered scan rather than failing the run.
-    console.warn(
-      `[Scheduler] Draft query failed for account ${accountId}; falling back to in-memory selection.`,
-      error,
-    );
-    const snapshot = await adminDb
-      .collection("drafts")
-      .where("target_account_id", "==", accountId)
-      .limit(20)
-      .get();
-
-    const candidates = snapshot.docs
-      .map((doc) => mapDraft(doc))
-      .filter(
-        (draft) => draft.status === "scheduled" || draft.status === "draft",
-      )
-      .filter((draft) => belongsToCharacterVersion(draft, characterVersion))
-      .filter((draft) => {
-        if (!draft.next_publish_attempt_at) return true;
-        const retryAt = DateTime.fromISO(draft.next_publish_attempt_at);
-        return !retryAt.isValid || retryAt <= DateTime.utc();
-      })
-      .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
-
-    return candidates[0] ?? null;
-  }
+  const now = DateTime.utc();
+  const query = adminDb.collection("drafts")
+    .where("target_account_id", "==", accountId)
+    .where("status", "in", ["scheduled", "draft"])
+    .orderBy("created_at", "asc");
+  const candidate = await firstMatchingDocument<QueryDocumentSnapshot<DocumentData>>(
+    query, (doc) => {
+      const draft = mapDraft(doc);
+      if (!belongsToCharacterVersion(draft, characterVersion)) return false;
+      if (!draft.next_publish_attempt_at) return true;
+      const retryAt = DateTime.fromISO(draft.next_publish_attempt_at);
+      return !retryAt.isValid || retryAt <= now;
+    },
+  );
+  return candidate === null ? null : mapDraft(candidate);
 }
 
 /**
@@ -504,6 +454,9 @@ async function processAccount(
     );
     return "published";
   } catch (error) {
+    // Leave the lock/checkpoint for the existing stale-lock recovery path.
+    // A quota failure is not a publish failure and must not trigger more DB I/O.
+    if (isFirestoreResourceExhausted(error)) throw error;
     // Keep the draft and leave the slot unconsumed. A later draft can fill the
     // slot after the failure is inspected, while the failed content remains
     // visible and recoverable on the dashboard.
@@ -543,6 +496,7 @@ export async function publishExistingDraft(draftId: string, expectedUpdatedAt: s
     const post:PostDoc={id,account_id:accountId,platform:claimed.target_platform,platform_post_id:result.platform_post_id,text:fullText,created_at:nowStr,media_type:"text",has_url:fullText.includes("http"),metrics:{impressions:0,likes:0,replies:0,reposts_or_rethreads:0,quotes:0,link_clicks:null},score:0,character_version:claimed.character_version??version,...(claimed.pattern?{pattern:claimed.pattern}:{}),raw:result.raw,url:result.url,fetched_at:nowStr,source_draft_id:claimed.id,...(claimed.owned_content_item_id?{owned_content_item_id:claimed.owned_content_item_id,owned_content_source_id:claimed.owned_content_source_id,owned_content_url:claimed.owned_content_url,owned_content_source_type:claimed.owned_content_source_type}:{}),...(claimed.affiliate_product_id?{affiliate_product_id:claimed.affiliate_product_id,...(claimed.affiliate_creative_id?{affiliate_creative_id:claimed.affiliate_creative_id}:{}),affiliate_link_status:"pending" as const}:{})};
     return await finalizePublishedPost(post,claimed);
   } catch(error) {
+    if (isFirestoreResourceExhausted(error)) throw error;
     const current=await ref.get().catch(()=>null); if(current?.exists){const currentDraft={id:current.id,...current.data()} as DraftDoc; const retryable=currentDraft.publish_stage==="publishing"||currentDraft.publish_stage==="reconciling"||claimed.target_platform==="threads"; await recordPublishFailure(currentDraft,error,{retryable});}
     throw error;
   }
@@ -598,6 +552,8 @@ export async function executeDueSchedules(
       if (outcome === "locked") result.lockedAccountIds.push(account.id);
       if (outcome === "failed") result.failedAccountIds.push(account.id);
     } catch (error) {
+      // Account isolation is for account-local failures, not shared DB quota.
+      if (isFirestoreResourceExhausted(error)) throw error;
       console.error(
         `[Scheduler] Unhandled error while processing account ${account.id}.`,
         error,
