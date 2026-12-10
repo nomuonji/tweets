@@ -2,18 +2,37 @@ name: Execute Scheduled Drafts
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/scheduler.yml'
   schedule:
-    # Every 15 minutes. GitHub's cron is best-effort and often runs late, so a
-    # short interval keeps posts close to their scheduled time. Re-running is
-    # safe: the scheduler records the last executed slot per account and will
-    # not publish the same slot twice.
-    - cron: "*/15 * * * *"
+    # Offset away from the busy top of the hour; preserve 15-minute cadence.
+    - cron: "7,22,37,52 * * * *"
+  workflow_run:
+    # Recovery wake-ups from independently scheduled maintenance jobs.
+    workflows: ["Refresh Tokens", "Sync Posts", "Threads Performance Snapshots", "External Discovery"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Serialize the cron, manual and recovery wake-ups. Do not interrupt publishing.
+concurrency:
+  group: tweets-production-scheduler
+  cancel-in-progress: false
 
 jobs:
   run:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
