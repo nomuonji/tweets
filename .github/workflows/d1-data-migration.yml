@@ -15,7 +15,7 @@ jobs:
   migrate:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,5 +29,6 @@ jobs:
       - run: npx tsx scripts/d1-document-migration.ts
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          D1_MIGRATION_MAX_DOCS: "10000"
+          D1_MIGRATION_MAX_DOCS: "15000"
+          D1_MIGRATION_MAX_MINUTES: "30"
           D1_MIGRATION_MAX_BYTES: "100000000"

@@ -5,7 +5,7 @@ import { d1Request, D1PublisherError } from "@/lib/services/d1-runtime-client";
 const RUN="github-"+(process.env.GITHUB_RUN_ID??"manual")+"-"+(process.env.GITHUB_RUN_ATTEMPT??"1");
 const MAX_DOCS=Number(process.env.D1_MIGRATION_MAX_DOCS??8000);
 const MAX_BYTES=Number(process.env.D1_MIGRATION_MAX_BYTES??100000000);
-const MAX_MS=8*60000;
+const MAX_MS=Math.min(35,Math.max(1,Number(process.env.D1_MIGRATION_MAX_MINUTES??30)))*60000;
 let stage="begin",activeCollection="";
 const safeError=(error:unknown)=>error instanceof D1PublisherError?`http_${error.status}_${/^[a-z0-9_]{1,80}$/.test(error.kind)?error.kind:"other"}`:error instanceof Error&&/^[a-z_]{1,80}$/.test(error.message)?error.message:error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name)?error.name:"source_or_transport_error";
 const started=Date.now();
