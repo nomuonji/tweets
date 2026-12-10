@@ -1,3 +1,4 @@
+import { documentMigrationEndpoint } from "./document-migration.mjs";
 import { publisherEndpoint } from "./publisher.mjs";
 // Read-only runtime access to the operational shadow. No publish or generic SQL endpoint.
 const VERSION = "operational-shadow-oidc-v1";
@@ -86,6 +87,7 @@ export default {
     const role=await authorized(req);
     if (!role) return reply({error:"unauthorized"},401);
     const url=new URL(req.url);
+    if(url.pathname.startsWith("/v1/publisher/migration/"))return documentMigrationEndpoint(req,env.DB,role);
     if(url.pathname.startsWith("/v1/publisher/"))return publisherEndpoint(req,env.DB,role);
     if(req.method!=="GET")return reply({error:"method_not_allowed"},405);
     try {
