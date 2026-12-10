@@ -41,12 +41,40 @@ export async function verifyGitHubToken(token,loadKeys=async()=>{
     return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decodeBase64Url(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
   }catch{return false;}
 }
+const VERCEL_OWNER="nomuonjis-projects";
+const VERCEL_OWNER_ID="team_stKqautWe3ekl6ZjYdGbiSgm";
+const VERCEL_PROJECT_ID="prj_wqVMuyjlVNCjrG7TfRE3ibh3qgJ9";
+export function validVercelClaims(c,now){
+  return ["https://oidc.vercel.com","https://oidc.vercel.com/"+VERCEL_OWNER].includes(c.iss) &&
+    c.aud==="https://vercel.com/"+VERCEL_OWNER &&
+    c.sub==="owner:"+VERCEL_OWNER+":project:tweets:environment:production" &&
+    c.owner_id===VERCEL_OWNER_ID && c.project_id===VERCEL_PROJECT_ID && c.owner===VERCEL_OWNER &&
+    c.project==="tweets" && c.environment==="production" &&
+    Number.isInteger(c.exp)&&Number.isInteger(c.iat)&&Number.isInteger(c.nbf)&&
+    c.exp>now && c.iat<=now+30 && c.nbf<=now+30 && c.exp>c.iat && c.exp-c.iat<=3660;
+}
+export async function verifyVercelToken(token,loadKeys=async(issuer)=>{
+  const r=await fetch(issuer+"/.well-known/jwks",{redirect:"manual",headers:{Accept:"application/json"}});
+  if(r.status!==200)throw Error("Vercel JWKS unavailable");return (await r.json()).keys;
+},now=Math.floor(Date.now()/1000)){
+  try{
+    if(typeof token!=="string"||token.length>12000)return false;
+    const parts=token.split(".");if(parts.length!==3)return false;
+    const h=decodeJson(parts[0]),c=decodeJson(parts[1]);
+    if(h.alg!=="RS256"||typeof h.kid!=="string"||!h.kid||h.jku!==undefined||h.x5u!==undefined||h.crit!==undefined||!validVercelClaims(c,now))return false;
+    const keys=await loadKeys(c.iss);const matches=keys.filter(k=>k.kid===h.kid&&k.kty==="RSA"&&(!k.alg||k.alg==="RS256")&&(!k.use||k.use==="sig"));
+    if(matches.length!==1)return false;
+    const key=await crypto.subtle.importKey("jwk",matches[0],{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
+    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decodeBase64Url(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
+  }catch{return false;}
+}
 async function authorized(req){
   const value=req.headers.get("Authorization")??"";
   if(!value.startsWith("Bearer "))return null;
   const token=value.slice(7);
   if(await verifyGitHubToken(token))return "validation";
   if(await verifyGitHubToken(token,undefined,undefined,"scheduler"))return "scheduler";
+  if(await verifyVercelToken(token))return "source";
   return null;
 }
 export default {

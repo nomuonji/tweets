@@ -83,7 +83,8 @@ async function main(){
   const accountRows:Row[]=accounts.docs.map(d=>{const a=d.data();return [d.id,json({id:d.id,platform:a.platform,handle:a.handle,character_version:a.character_version??1,autoPostEnabled:a.autoPostEnabled===true,postSchedule:a.postSchedule??[],lastPostExecutedAt:a.lastPostExecutedAt??null}),started];});
   const postRows:Row[]=posts.docs.map(d=>{const p=d.data();if(!p.account_id||!p.created_at||typeof p.text!=="string")throw new Error("Invalid receipt");return[d.id,p.account_id,p.source_draft_id??null,p.platform_post_id??null,p.created_at,p.text,iso(d.updateTime)];});
   const stats=[];
-  for(const [i,rows] of [draftRows,accountRows,postRows].entries()) stats.push(await copy(plans[i],rows));
+  const groups=[draftRows,accountRows,postRows];
+  for(let i=0;i<groups.length;i++) stats.push(await copy(plans[i],groups[i]));
   if(apply) {
     for(const s of stats) await d1([{sql:"INSERT INTO migration_runs(id,collection_name,started_at,finished_at,source_count,verified_count,status) VALUES(?,?,?,?,?,?,?)",params:[runId+":"+s.table,s.table,started,new Date().toISOString(),String(s.source),String(s.verified),"shadow_verified"]}]);
   }
