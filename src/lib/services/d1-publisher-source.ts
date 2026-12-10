@@ -35,7 +35,7 @@ export async function snapshotPublisher(){
     const a={...doc.data(),id:doc.id} as AccountDoc;
     const enabled=a.autoPostEnabled===true;
     if(enabled&&(a.platform!=="threads"||!a.token_meta?.access_token||!a.token_meta?.user_id))throw Error("Enabled account credential/identity incomplete: "+doc.id);
-    const account={id:a.id,platform:a.platform,handle:a.handle,display_name:a.display_name,connected:a.connected,scopes:a.scopes??[],postSchedule:a.postSchedule??[],character_version:getCharacterVersion(a),autoPostEnabled:enabled,created_at:a.created_at,updated_at:a.updated_at,
+    const account={id:a.id,platform:a.platform,handle:a.handle,display_name:a.display_name,connected:a.connected,scopes:a.scopes??[],postSchedule:a.postSchedule??[],discoveryEnabled:a.discoveryEnabled??enabled,character_version:getCharacterVersion(a),autoPostEnabled:enabled,created_at:a.created_at,updated_at:a.updated_at,
       credentialUpdatedMs:time(a.token_meta?.refreshed_at)??0,credentialExpiresMs:time(a.token_meta?.expires_at)};
     return {id:a.id,account,enabled:enabled?1:0,version:getCharacterVersion(a),revision:revision(doc.updateTime),lastSlot:time(a.lastPostExecutedAt),credentialBox:enabled?sealCredential(a.id,{access_token:a.token_meta!.access_token,user_id:a.token_meta!.user_id,refresh_token:a.token_meta!.refresh_token??a.token_meta!.access_token,expires_at:a.token_meta!.expires_at,refreshed_at:a.token_meta!.refreshed_at}):null};
   });

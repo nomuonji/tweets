@@ -83,6 +83,26 @@ export async function publisherEndpoint(req,db,role){
       ]);
       return response({control:control.results[0],accounts:accounts.results[0],drafts:drafts.results,attempts:attempts.results,lastSnapshot:last.results[0]??null,source:clock.results[0]});
     }
+    if(p==="/v1/publisher/operational-inventory"&&req.method==="GET"&&["source","scheduler","validation"].includes(role)){
+      const c=await mode(db);
+      if(c.mode!=="active")return response({error:"publisher_not_active"},409);
+      const rows=await all(db,`SELECT a.id,a.account_json,a.enabled,a.dirty,a.character_version,a.last_slot_ms,
+        COUNT(CASE WHEN d.state='ready' AND d.character_version=a.character_version THEN 1 END) AS usable,
+        COUNT(CASE WHEN d.state IN ('claimed','publishing','ambiguous') THEN 1 END) AS locked
+        FROM publisher_accounts a LEFT JOIN publisher_drafts d ON d.account_id=a.id GROUP BY a.id ORDER BY a.id`);
+      return response({authority:"d1",items:rows.map(a=>{
+        const d=JSON.parse(a.account_json);
+        return {accountId:a.id,platform:d.platform,handle:d.handle,autoPostEnabled:a.enabled===1,discoveryEnabled:d.discoveryEnabled??(a.enabled===1),postSchedule:d.postSchedule??[],lastPostExecutedAt:a.last_slot_ms===null?null:new Date(a.last_slot_ms).toISOString(),characterVersion:a.character_version,usableDrafts:a.usable,lockedDrafts:a.locked,dirty:a.dirty===1};
+      })});
+    }
+    if(p==="/v1/publisher/operational-drafts"&&req.method==="GET"&&["source","scheduler"].includes(role)){
+      const accountId=url.searchParams.get("accountId");
+      if(!validId(accountId))return response({error:"invalid_account"},400);
+      const c=await mode(db);if(c.mode!=="active")return response({error:"publisher_not_active"},409);
+      const rows=await all(db,"SELECT id,payload_json,state FROM publisher_drafts WHERE account_id=? AND state NOT IN ('published','cancelled') ORDER BY json_extract(payload_json,'$.updated_at') DESC,id LIMIT 501",accountId);
+      if(rows.length>500)return response({error:"inventory_bound_exceeded"},503);
+      return response({authority:"d1",items:rows.map(r=>{const d=JSON.parse(r.payload_json);return {...d,id:r.id,status:r.state==="ready"?(d.status==="draft"?"draft":"scheduled"):r.state==="failed"?"failed":"publishing",d1State:r.state};})});
+    }
     if(role==="refresh"&&p==="/v1/publisher/managed-accounts"&&req.method==="GET"){
       const c=await mode(db);
       const rows=await all(db,"SELECT id FROM publisher_accounts WHERE enabled=1 AND credential_box IS NOT NULL ORDER BY id");
