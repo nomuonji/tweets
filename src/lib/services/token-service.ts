@@ -110,7 +110,7 @@ export async function refreshExpiringTokens() {
         { merge: true },
       );
 
-    } catch (error) {
+    } catch {
       console.error("[Tokens] Failed to refresh account token", account.id);
     }
   }

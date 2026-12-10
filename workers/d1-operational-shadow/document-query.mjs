@@ -8,7 +8,6 @@ function field(f){
   if(typeof f!=="string"||!FIELD.test(f))throw Error("unsupported_field");
   // The strict identifier grammar above makes the SQL literal safe and lets
   // SQLite use matching expression indexes.
-  const path="$. "+f; // fixed below: no whitespace in JSON path
   const j="'$."+f+"'";
   return {expr:"json_extract(payload_json,"+j+")",type:"json_type(payload_json,"+j+")",id:false};
 }
