@@ -60,6 +60,13 @@ class Cutover(unittest.TestCase):
  def test_account_read_and_legacy_fence(self):
   a=json.loads(self.get("accounts","a")[0]);self.assertEqual(a["concept"],"original");self.assertEqual(a["__d1_publisher_box"],"encrypted")
   with self.assertRaises(sqlite3.IntegrityError):self.commit("a",[self.mutation("accounts","a",a,T)])
+  a.update({"__d1_account_credentials":{"ciphertext":"fixture"},"__d1_publisher_box":"encrypted-new","autoPostEnabled":True,"postSchedule":["12:00"],"character_version":3,"platform":"threads","handle":"example","connected":True,"concept":"changed"})
+  self.commit("a2",[self.mutation("accounts","a",a,T)])
+  self.assertEqual(self.db.execute("SELECT character_version,credential_box FROM publisher_accounts").fetchone(),(3,"encrypted-new"))
+  self.assertEqual(json.loads(self.get("accounts","a")[0])["concept"],"changed")
+  self.assertEqual(json.loads(self.get("accounts","a")[0])["character_version"],3)
+  self.assertEqual(json.loads(self.get("accounts","a")[0])["__d1_publisher_box"],"encrypted-new")
+  with self.assertRaises(sqlite3.IntegrityError):self.commit("a3",[self.mutation("accounts","a",{**a,"token_meta":{"access_token":"secret"}},"a2")])
   with self.assertRaises(sqlite3.IntegrityError):self.db.execute("INSERT INTO publisher_source_mutations(id,account_id,opened_at_ms) VALUES('m','a',?)",(NOW,))
   with self.assertRaises(sqlite3.IntegrityError):self.db.execute("INSERT INTO publisher_snapshots VALUES('s',0,'now',1,1,0)")
 if __name__=="__main__":unittest.main()
