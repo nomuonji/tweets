@@ -1,3 +1,4 @@
+import {accountEvidenceEndpoint} from "./account-evidence.mjs";
 import {dataEndpoint} from "./data-store.mjs";
 import { documentMigrationEndpoint } from "./document-migration.mjs";
 import { publisherEndpoint } from "./publisher.mjs";
@@ -88,6 +89,7 @@ export default {
     const role=await authorized(req);
     if (!role) return reply({error:"unauthorized"},401);
     const url=new URL(req.url);
+    if(url.pathname.startsWith("/v1/publisher/account-evidence/"))return accountEvidenceEndpoint(req,env.DB,role);
     if(url.pathname.startsWith("/v1/publisher/data/"))return dataEndpoint(req,env.DB,role);
     if(url.pathname.startsWith("/v1/publisher/migration/"))return documentMigrationEndpoint(req,env.DB,role);
     if(url.pathname.startsWith("/v1/publisher/"))return publisherEndpoint(req,env.DB,role);
