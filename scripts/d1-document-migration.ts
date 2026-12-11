@@ -82,6 +82,8 @@ async function submit(collection:string,rows:Row[]){
   }
 }
 async function main(){
+  const live=await d1Request<{control:{mode:string}}>("data/status");
+  if(live.control.mode==="active"){console.log("D1 baseline is frozen; post-cutover reconciliation must use a separate staging path.");return;}
   const reservation=await d1Request<{granted:boolean;quotaDay:string;reservedReads:number}>("migration/reserve-read-budget",{runId:RUN});
   if(!reservation.granted){console.log(JSON.stringify({operation:"migration_skipped",reason:"daily_read_budget_reserved",quotaDay:reservation.quotaDay}));return;}
   await d1Request("migration/begin",{runId:RUN});runOpened=true;
