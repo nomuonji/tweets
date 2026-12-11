@@ -11,7 +11,7 @@ const MAX_SOURCE_UNITS=5000;
 function charge(n:number){if(!Number.isSafeInteger(n)||n<0||sourceUnits+n>MAX_SOURCE_UNITS)throw Error("source_read_budget_exhausted");sourceUnits+=n;}
 const MAX_BYTES=Number(process.env.D1_MIGRATION_MAX_BYTES??100000000);
 const MAX_MS=Math.min(35,Math.max(1,Number(process.env.D1_MIGRATION_MAX_MINUTES??30)))*60000;
-let stage="begin",activeCollection="";
+let stage="begin",activeCollection="",runOpened=false;
 const safeError=(error:unknown)=>((error as {code?:unknown})?.code===8||/RESOURCE_EXHAUSTED|Quota exceeded/i.test(error instanceof Error?error.message:""))?"firestore_quota_exhausted":error instanceof D1PublisherError?`http_${error.status}_${/^[a-z0-9_]{1,80}$/.test(error.kind)?error.kind:"other"}`:error instanceof Error&&/^[a-z_]{1,80}$/.test(error.message)?error.message:error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name)?error.name:"source_or_transport_error";
 const started=Date.now();
 const tag="__tweets_d1_type";
@@ -84,7 +84,7 @@ async function submit(collection:string,rows:Row[]){
 async function main(){
   const reservation=await d1Request<{granted:boolean;quotaDay:string;reservedReads:number}>("migration/reserve-read-budget",{runId:RUN});
   if(!reservation.granted){console.log(JSON.stringify({operation:"migration_skipped",reason:"daily_read_budget_reserved",quotaDay:reservation.quotaDay}));return;}
-  await d1Request("migration/begin",{runId:RUN});
+  await d1Request("migration/begin",{runId:RUN});runOpened=true;
   charge(1);const root=await adminDb.listCollections();
   const knownParents=new Set(["accounts","strategy_preparation","operator_contexts","products","owned_content_sources","owned_content_items","buzz_harness_runs"]);
   const pending=root.slice();
@@ -162,6 +162,6 @@ async function main(){
 main().catch(async(error:unknown)=>{
   // Do not log exception bodies containing Firestore payload or credentials.
   console.error(JSON.stringify({message:"D1 document migration failed; verified pages retained; live publisher unaffected.",collection:activeCollection,stage,error:safeError(error)}));
-  try{await d1Request("migration/finish",{runId:RUN,status:"partial",collections,count:total,scope:"shadow",reason:safeError(error)});}catch{}
+  if(runOpened)try{await d1Request("migration/abort",{runId:RUN,reason:safeError(error)});}catch{}
   process.exitCode=1;
 });
