@@ -55,10 +55,10 @@ export async function accountEvidenceEndpoint(req,db,role){
   let b;try{b=JSON.parse(raw);}catch{return reply({error:"invalid_json"},400);}
   if(!b||typeof b!=="object"||Array.isArray(b))return reply({error:"invalid_body"},400);
   const path=new URL(req.url).pathname;
-  if(path.endsWith("/save-observation"))return save(db,"observation",b);
-  if(path.endsWith("/save-analysis"))return save(db,"analysis",b);
-  if(path.endsWith("/list-observations"))return list(db,"observation",b);
-  if(path.endsWith("/list-analyses"))return list(db,"analysis",b);
+  if(path.endsWith("/save-observation"))return await save(db,"observation",b);
+  if(path.endsWith("/save-analysis"))return await save(db,"analysis",b);
+  if(path.endsWith("/list-observations"))return await list(db,"observation",b);
+  if(path.endsWith("/list-analyses"))return await list(db,"analysis",b);
   if(path.endsWith("/strategy-evidence")){
    if(!exact(b,["accountId","limit"])||!str(b.accountId,256)||!Number.isSafeInteger(b.limit)||b.limit<1||b.limit>50)return reply({error:"invalid_filter"},400);
    const a=await first(db,"SELECT id,lower(json_extract(account_json,'$.handle')) AS handle,json_extract(account_json,'$.platform') AS platform,character_version FROM publisher_accounts WHERE id=?",b.accountId);
