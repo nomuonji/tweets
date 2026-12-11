@@ -3,6 +3,13 @@ name: Auto Sync Posts
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TWEETS_D1_RUNTIME: "1"
+
 jobs:
   run:
     runs-on: ubuntu-latest
