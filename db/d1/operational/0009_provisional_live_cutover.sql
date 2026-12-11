@@ -70,7 +70,7 @@ CREATE TRIGGER IF NOT EXISTS data_live_deleted_insert AFTER INSERT ON data_delet
 BEGIN INSERT INTO data_collection_versions VALUES(NEW.collection_path,1) ON CONFLICT(collection_path) DO UPDATE SET generation=generation+1; END;
 -- Project new scheduler receipts into the overlay in the same SQL transaction.
 CREATE TRIGGER IF NOT EXISTS data_live_receipt AFTER INSERT ON publisher_receipts
-WHEN NEW.post_json IS NOT NULL AND EXISTS(SELECT 1 FROM data_cutover WHERE id=1)
+WHEN NEW.post_json IS NOT NULL
 BEGIN
  INSERT INTO data_documents(collection_path,id,payload_json,revision,created_at,updated_at)
  VALUES('posts',NEW.id,NEW.post_json,'publisher:'||NEW.id,
@@ -96,17 +96,33 @@ WHEN NOT EXISTS(SELECT 1 FROM data_store_control WHERE id=1 AND mode='active' AN
  (SELECT revision FROM data_live_documents WHERE collection_path=json_extract(m.value,'$.path') AND id=json_extract(m.value,'$.id')) IS NOT json_extract(m.value,'$.expectedRevision'))
 BEGIN SELECT RAISE(ABORT,'data_transaction_conflict'); END;
 DROP TRIGGER IF EXISTS data_commit_operational_guard;
--- Never resurrect a previously attempted/consumed draft. Account updates and
--- manual dispatch are separately fenced until credential and manual paths are tested.
+-- Never resurrect a previously attempted/consumed draft. Existing account updates
+-- require an encrypted envelope and cannot race in-flight publication.
 CREATE TRIGGER data_commit_operational_guard BEFORE INSERT ON data_commit_guards
 WHEN EXISTS(SELECT 1 FROM json_each(NEW.mutations_json) m WHERE
- json_extract(m.value,'$.path')='accounts'
+ (json_extract(m.value,'$.path')='accounts' AND (
+   json_extract(m.value,'$.op')<>'set'
+   OR NOT EXISTS(SELECT 1 FROM publisher_accounts a WHERE a.id=json_extract(m.value,'$.id') AND a.dirty=0
+     AND json_extract(a.account_json,'$.platform')=json_extract(json_extract(m.value,'$.payload'),'$.platform'))
+   OR EXISTS(SELECT 1 FROM publisher_attempts t WHERE t.account_id=json_extract(m.value,'$.id') AND t.phase IN ('claimed','publishing','ambiguous'))
+   OR json_type(json_extract(m.value,'$.payload'),'$.__d1_account_credentials') IS NOT 'object'
+   OR json_type(json_extract(m.value,'$.payload'),'$.token_meta') IS NOT NULL
+   OR json_type(json_extract(m.value,'$.payload'),'$.credentials') IS NOT NULL
+   OR COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.character_version'),1)<1
+   OR COALESCE(json_type(json_extract(m.value,'$.payload'),'$.autoPostEnabled'),'false') NOT IN ('true','false')
+   OR (json_extract(json_extract(m.value,'$.payload'),'$.autoPostEnabled')=1 AND (
+     json_extract(json_extract(m.value,'$.payload'),'$.platform') IS NOT 'threads'
+     OR json_type(json_extract(m.value,'$.payload'),'$.__d1_publisher_box') IS NOT 'text'
+     OR json_type(json_extract(m.value,'$.payload'),'$.postSchedule') IS NOT 'array'
+   ))
+ ))
  OR (json_extract(m.value,'$.path')='drafts' AND (
    EXISTS(SELECT 1 FROM publisher_attempts t WHERE t.draft_id=json_extract(m.value,'$.id'))
    OR EXISTS(SELECT 1 FROM publisher_receipts r WHERE r.draft_id=json_extract(m.value,'$.id'))
    OR EXISTS(SELECT 1 FROM publisher_drafts d WHERE d.id=json_extract(m.value,'$.id') AND d.state NOT IN ('ready','failed'))
    OR (json_extract(m.value,'$.op')='set' AND (
-     NOT EXISTS(SELECT 1 FROM publisher_accounts a WHERE a.id=json_extract(json_extract(m.value,'$.payload'),'$.target_account_id')
+     EXISTS(SELECT 1 FROM publisher_drafts d WHERE d.id=json_extract(m.value,'$.id') AND d.account_id IS NOT json_extract(json_extract(m.value,'$.payload'),'$.target_account_id'))
+     OR NOT EXISTS(SELECT 1 FROM publisher_accounts a WHERE a.id=json_extract(json_extract(m.value,'$.payload'),'$.target_account_id')
        AND a.dirty=0 AND a.character_version=json_extract(json_extract(m.value,'$.payload'),'$.character_version')
        AND json_extract(a.account_json,'$.platform')=json_extract(json_extract(m.value,'$.payload'),'$.target_platform'))
      OR json_extract(json_extract(m.value,'$.payload'),'$.id') IS NOT json_extract(m.value,'$.id')
@@ -120,6 +136,24 @@ BEGIN SELECT RAISE(ABORT,'data_operational_projection_not_ready'); END;
 -- actual publisher drafts. Delete becomes cancellation; no queue resurrection.
 CREATE TRIGGER IF NOT EXISTS data_live_draft_mutation AFTER INSERT ON data_commit_guards
 BEGIN
+ UPDATE publisher_accounts SET
+ account_json=json_set(account_json,
+   '$.handle',json_extract(json_extract(m.value,'$.payload'),'$.handle'),
+   '$.display_name',json_extract(json_extract(m.value,'$.payload'),'$.display_name'),
+   '$.connected',json(CASE WHEN json_extract(json_extract(m.value,'$.payload'),'$.connected')=1 THEN 'true' ELSE 'false' END),
+   '$.scopes',json(COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.scopes'),'[]')),
+   '$.postSchedule',json(COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.postSchedule'),'[]')),
+   '$.autoPostEnabled',json(CASE WHEN json_extract(json_extract(m.value,'$.payload'),'$.autoPostEnabled')=1 THEN 'true' ELSE 'false' END),
+   '$.discoveryEnabled',json(CASE WHEN COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.discoveryEnabled'),json_extract(json_extract(m.value,'$.payload'),'$.autoPostEnabled'),0)=1 THEN 'true' ELSE 'false' END),
+   '$.character_version',COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.character_version'),1),
+   '$.updated_at',json_extract(json_extract(m.value,'$.payload'),'$.updated_at'),
+   '$.credentialUpdatedMs',COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.__d1_credential_updated_ms'),0),
+   '$.credentialExpiresMs',json_extract(json_extract(m.value,'$.payload'),'$.__d1_credential_expires_ms')),
+ credential_box=json_extract(json_extract(m.value,'$.payload'),'$.__d1_publisher_box'),
+ character_version=COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.character_version'),1),
+ enabled=COALESCE(json_extract(json_extract(m.value,'$.payload'),'$.autoPostEnabled'),0),source_revision=NEW.id
+ FROM json_each(NEW.mutations_json) m
+ WHERE json_extract(m.value,'$.path')='accounts' AND json_extract(m.value,'$.op')='set' AND publisher_accounts.id=json_extract(m.value,'$.id');
  UPDATE publisher_drafts SET state='cancelled' WHERE id IN (
  SELECT json_extract(value,'$.id') FROM json_each(NEW.mutations_json) WHERE json_extract(value,'$.path')='drafts' AND json_extract(value,'$.op')='delete');
  INSERT INTO publisher_drafts(id,account_id,payload_json,full_text,source_revision,character_version,created_at,eligible_after_ms,state)
