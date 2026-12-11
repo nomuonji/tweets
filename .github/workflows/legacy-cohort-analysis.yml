@@ -21,6 +21,13 @@ concurrency:
   group: legacy-age-matched-pattern-cohorts
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TWEETS_D1_RUNTIME: "1"
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
