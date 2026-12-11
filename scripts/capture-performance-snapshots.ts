@@ -1,4 +1,3 @@
-import { FieldPath } from "firebase-admin/firestore";
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import { isPerformanceLearningEnabled } from "@/lib/account-gates";
@@ -92,11 +91,7 @@ async function commitSnapshotWrites(writes: SnapshotWrite[]): Promise<number> {
     const chunk = writes.slice(offset, offset + MAX_WRITES_PER_BATCH);
 
     for (const item of chunk) {
-      batch.update(
-        item.ref,
-        new FieldPath("performance_snapshots", item.window),
-        item.snapshot,
-      );
+      batch.update(item.ref, { ["performance_snapshots."+item.window]: item.snapshot });
     }
 
     await batch.commit();
@@ -212,7 +207,7 @@ async function main() {
         `- Insights API requests: ${counts.attempted}`,
         `- Captured (24h / 72h): ${counts.captured24h} / ${counts.captured72h}`,
         `- Captured without Views value: ${counts.missingViews}`,
-        `- Firestore documents written: ${counts.written}`,
+        `- D1 documents written: ${counts.written}`,
         `- API failures: ${counts.failed}`,
         "",
       ].join("\n"),
