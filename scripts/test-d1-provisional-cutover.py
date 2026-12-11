@@ -14,8 +14,8 @@ class Cutover(unittest.TestCase):
   self.seed("accounts","a",{"concept":"original","character_version":2})
   self.seed("strategy_preparation","s",{"revision":1})
   self.seed("drafts","old",{"status":"scheduled"})
-  if self._testMethodName=="test_indexed_guard_cost_and_equivalence":
-   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",'{}',"a"*64,T,T) for i in range(14000)])
+  if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost"):
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z"}),"a"*64,T,T) for i in range(14000)])
   self.db.executescript((BASE/"0009_provisional_live_cutover.sql").read_text())
   self.db.execute("INSERT INTO data_cutover VALUES(1,?,(SELECT COUNT(*) FROM document_shadow),'pending')",(T,))
   if self._testMethodName!="test_indexed_guard_cost_and_equivalence":
@@ -139,6 +139,31 @@ class Cutover(unittest.TestCase):
   ok,new=probe(checks);self.assertTrue(ok)
   self.assertLess(new,old/5,(old,new))
   print(f"CAS trigger SQLite VM ticks (100 ops): before={old}, after={new}")
+ def test_account_date_index_cost(self):
+  # Use the exact filter/order shape observed in D1 Insights and real live view.
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("baseline_history","00001",json.dumps({"account_id":"7","created_at":"2026-12-20T00:00:00Z"}),"r",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00007","r",T))
+  sql="""SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents
+    WHERE collection_path=? AND (json_type(payload_json,'$.account_id')='text' AND json_extract(payload_json,'$.account_id')=?)
+    AND (json_type(payload_json,'$.created_at')='text' AND json_extract(payload_json,'$.created_at')>=?)
+    AND json_type(payload_json,'$.created_at') IS NOT NULL ORDER BY json_extract(payload_json,'$.created_at') ASC,id ASC LIMIT ? OFFSET ?"""
+  args=("baseline_history","7","2026-12-01",200,0)
+  def measure():
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(sql,args).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  before,old=measure()
+  self.db.executescript((BASE/"0012_account_created_query_index.sql").read_text())
+  after,new=measure()
+  self.assertEqual(before,after)
+  self.assertIn("00001",[r[0] for r in after])
+  self.assertNotIn("00007",[r[0] for r in after])
+  plan=self.db.execute("EXPLAIN QUERY PLAN "+sql,args).fetchall()
+  self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
+  self.assertLess(new,old/5,(old,new))
+  print(f"Account/date SQLite VM ticks (100 ops): before={old}, after={new}")
  def test_budget_sql_with_real_sqlite(self):
   self.db.executescript((BASE/"0010_data_read_budget.sql").read_text())
   import re
