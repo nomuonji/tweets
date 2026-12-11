@@ -46,6 +46,7 @@ jobs:
       - name: D1 document transaction and query regression
         run: |
           python3 scripts/test-d1-data-store.py
+          python3 scripts/test-d1-provisional-cutover.py
           node scripts/test-d1-document-query.mjs
           node scripts/test-d1-migration-budget.mjs
       - name: OIDC signature and claim regression
