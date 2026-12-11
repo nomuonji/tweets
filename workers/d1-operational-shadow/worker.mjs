@@ -13,6 +13,7 @@ const JWKS="https://token.actions.githubusercontent.com/.well-known/jwks";
 const WORKFLOW="nomuonji/tweets/.github/workflows/d1-operational-validation.yml@refs/heads/main";
 const REFRESH_WORKFLOW="nomuonji/tweets/.github/workflows/refresh-tokens.yml@refs/heads/main";
 const MIGRATION_WORKFLOW="nomuonji/tweets/.github/workflows/d1-data-migration.yml@refs/heads/main";
+const DATA_WORKFLOWS=["sync.yml","auto-sync.yml","pattern-analysis.yml","buzz-harness-relay.yml","external-discovery.yml","legacy-cohort-analysis.yml","performance-snapshots.yml"].map(name=>"nomuonji/tweets/.github/workflows/"+name+"@refs/heads/main");
 const SCHEDULER_WORKFLOW="nomuonji/tweets/.github/workflows/scheduler.yml@refs/heads/main";
 function decodeBase64Url(s){
   if(typeof s!=="string"||!s.length||!/^[A-Za-z0-9_-]+$/.test(s))throw new Error("invalid token encoding");
@@ -20,12 +21,12 @@ function decodeBase64Url(s){
 }
 function decodeJson(s){return JSON.parse(new TextDecoder().decode(decodeBase64Url(s)));}
 export function validClaims(c,now,role='validation'){
-  const scheduler=role==='scheduler',refresh=role==='refresh',migration=role==='migration';
+  const scheduler=role==='scheduler',refresh=role==='refresh',migration=role==='migration',data=role==='data';
   return c.iss===GITHUB_ISSUER && c.aud===AUDIENCE &&
     ["repo:nomuonji/tweets:ref:refs/heads/main","repo:nomuonji@63096515/tweets@1080860740:ref:refs/heads/main"].includes(c.sub) &&
     c.repository==="nomuonji/tweets" && c.repository_id==="1080860740" &&
     c.repository_owner_id==="63096515" && c.ref==="refs/heads/main" &&
-    c.workflow_ref===(scheduler?SCHEDULER_WORKFLOW:refresh?REFRESH_WORKFLOW:migration?MIGRATION_WORKFLOW:WORKFLOW) && (scheduler?["push","workflow_dispatch","schedule","workflow_run"]:refresh?["push","workflow_dispatch","schedule"]:["push","workflow_dispatch"]).includes(c.event_name) &&
+    (data?DATA_WORKFLOWS.includes(c.workflow_ref):c.workflow_ref===(scheduler?SCHEDULER_WORKFLOW:refresh?REFRESH_WORKFLOW:migration?MIGRATION_WORKFLOW:WORKFLOW)) && (data?["push","workflow_dispatch","schedule"]:scheduler?["push","workflow_dispatch","schedule","workflow_run"]:refresh?["push","workflow_dispatch","schedule"]:["push","workflow_dispatch"]).includes(c.event_name) &&
     c.runner_environment==="github-hosted" &&
     Number.isInteger(c.exp)&&Number.isInteger(c.iat)&&Number.isInteger(c.nbf)&&
     c.exp>now && c.iat<=now+30 && c.nbf<=now+30 && c.exp>c.iat && c.exp-c.iat<=600;
@@ -80,6 +81,7 @@ async function authorized(req){
   if(await verifyGitHubToken(token,undefined,undefined,"scheduler"))return "scheduler";
   if(await verifyGitHubToken(token,undefined,undefined,"refresh"))return "refresh";
   if(await verifyGitHubToken(token,undefined,undefined,"migration"))return "migration";
+  if(await verifyGitHubToken(token,undefined,undefined,"data"))return "data";
   if(await verifyVercelToken(token))return "source";
   return null;
 }

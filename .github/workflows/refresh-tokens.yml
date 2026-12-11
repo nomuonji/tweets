@@ -5,6 +5,9 @@ on:
   schedule:
     - cron: "0 3 * * *"
 
+env:
+  TWEETS_D1_RUNTIME: "1"
+
 jobs:
   refresh:
     permissions:

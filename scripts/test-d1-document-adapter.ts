@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {FieldValue,Timestamp,GeoPoint,FieldPath} from "firebase-admin/firestore";
 import {D1Store,D1Conflict} from "@/lib/d1/firestore-compat";
-import {encodeValue,decodeValue,setDocument,updateDocument} from "@/lib/d1/document-codec";
+import {encodeValue,decodeValue,decodeDocument,encodeAccountDocument,setDocument,updateDocument} from "@/lib/d1/document-codec";
 async function main(){
   const source={s:"原文",t:new Timestamp(1700000000,123456789),geo:new GeoPoint(1,2),bytes:Buffer.from([1,2]),arr:[null,true],__tweets_d1_type:"user key"};
   const decoded=decodeValue(encodeValue(source),p=>p);assert.deepEqual(decoded,source);
@@ -31,6 +31,16 @@ async function main(){
   const batch=store.batch();batch.set(r,{count:FieldValue.increment(3)},{merge:true});batch.update(r,{extra:"ok"});await batch.commit();
   assert.deepEqual((await r.get()).data(),{count:5,extra:"ok"});
   await r.delete();assert.equal((await r.get()).exists,false);
+  const oldSecret=process.env.FIREBASE_SERVICE_ACCOUNT;
+  process.env.FIREBASE_SERVICE_ACCOUNT="synthetic-test-key-only";
+  try{
+    const account={platform:"threads",handle:"test",token_meta:{access_token:"synthetic-token",user_id:"123"},credentials:{private:"synthetic-secret"}};
+    const encoded=JSON.stringify(encodeAccountDocument(account,"accounts/test","revision1"));
+    assert.equal(encoded.includes("synthetic-token"),false);assert.equal(encoded.includes("synthetic-secret"),false);
+    const restored=decodeDocument(encoded,"accounts/test","revision1",p=>p);
+    assert.deepEqual(restored,account);
+    assert.throws(()=>decodeDocument(encoded,"accounts/test","revision2",p=>p));
+  }finally{if(oldSecret===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT;else process.env.FIREBASE_SERVICE_ACCOUNT=oldSecret;}
   console.log("D1 document adapter regressions: typed values, field transforms, transaction retry, batch and document ID.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

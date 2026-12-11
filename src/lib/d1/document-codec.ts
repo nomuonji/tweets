@@ -1,6 +1,7 @@
 // Lossless Firestore value codec used only at the application boundary.
 import { Timestamp, GeoPoint, FieldValue } from "firebase-admin/firestore";
-import { createDecipheriv,hkdfSync } from "node:crypto";
+import {openCredential,sealCredential} from "@/lib/services/d1-credential-box";
+import { createCipheriv,createDecipheriv,hkdfSync,randomBytes } from "node:crypto";
 export type DocData=Record<string,unknown>;
 const tag="__tweets_d1_type";
 export function isRecord(v:unknown):v is DocData{
@@ -51,13 +52,33 @@ export function decodeDocument(payload:string,path:string,revision:string,refere
     const salt=Buffer.from(String(envelope.salt),"base64url");
     const key=Buffer.from(hkdfSync("sha256",Buffer.from(secret),salt,"tweets-d1-document-account-v1",32));
     const decipher=createDecipheriv("aes-256-gcm",key,Buffer.from(String(envelope.iv),"base64url"));
-    decipher.setAAD(Buffer.from(path+"\0"+revision));decipher.setAuthTag(Buffer.from(String(envelope.tag),"base64url"));
+    decipher.setAAD(Buffer.from(path+"\0"+String(value.__d1_envelope_revision??revision)));decipher.setAuthTag(Buffer.from(String(envelope.tag),"base64url"));
     const raw=Buffer.concat([decipher.update(Buffer.from(String(envelope.ciphertext),"base64url")),decipher.final()]).toString("utf8");
     const restored=decodeValue(JSON.parse(raw),reference);
     if(!isRecord(restored))throw Error("Invalid credential envelope");
     delete value.__d1_account_credentials;Object.assign(value,restored);
   }
+  if(path.startsWith("accounts/")&&path.split("/").length===2){
+    const box=value.__d1_publisher_box;
+    if(typeof box==="string"&&box)value.token_meta={...(isRecord(value.token_meta)?value.token_meta:{}),...openCredential(path.split("/")[1],box)};
+    delete value.__d1_publisher_box;delete value.__d1_envelope_revision;delete value.__d1_credential_updated_ms;delete value.__d1_credential_expires_ms;
+  }
   return value;
+}
+// Account secrets never enter the D1 document payload in plaintext.
+export function encodeAccountDocument(data:DocData,path:string,revision:string):unknown{
+  const {token_meta,credentials,...rest}=data;
+  const secret=process.env.FIREBASE_SERVICE_ACCOUNT;
+  if(!secret)throw Error("Document account envelope key missing");
+  const salt=randomBytes(32),iv=randomBytes(12);
+  const key=Buffer.from(hkdfSync("sha256",Buffer.from(secret),salt,"tweets-d1-document-account-v1",32));
+  const cipher=createCipheriv("aes-256-gcm",key,iv);cipher.setAAD(Buffer.from(path+"\0"+revision));
+  const plain=JSON.stringify(encodeValue({...(token_meta===undefined?{}:{token_meta}),...(credentials===undefined?{}:{credentials})}));
+  const ciphertext=Buffer.concat([cipher.update(plain,"utf8"),cipher.final()]);
+  const token=isRecord(token_meta)?token_meta:null;
+  const box=rest.platform==="threads"&&token&&typeof token.access_token==="string"&&token.access_token&&typeof token.user_id==="string"&&token.user_id?sealCredential(path.split("/")[1],token as Parameters<typeof sealCredential>[1]):null;
+  const time=(v:unknown)=>typeof v==="string"&&Number.isFinite(Date.parse(v))?Date.parse(v):null;
+  return encodeValue({...rest,__d1_account_credentials:{version:1,salt:salt.toString("base64url"),iv:iv.toString("base64url"),tag:cipher.getAuthTag().toString("base64url"),ciphertext:ciphertext.toString("base64url")},__d1_publisher_box:box,__d1_credential_updated_ms:time(token?.refreshed_at),__d1_credential_expires_ms:time(token?.expires_at)});
 }
 export const cloneValue=(v:unknown,ref:(p:string)=>unknown)=>decodeValue(encodeValue(v),ref);
 const DELETE=Symbol("field-delete");

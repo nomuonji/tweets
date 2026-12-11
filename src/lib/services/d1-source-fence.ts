@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
+import { usesD1Runtime } from "@/lib/firebase/admin";
 import { d1Request } from "./d1-runtime-client";
 export const D1_SOURCE_FENCE_VERSION="publisher-source-fence-v1";
 export async function withD1SourceMutation<T>(
   scope:{accountId?:string;draftId?:string},action:()=>Promise<T>,
 ):Promise<T>{
+  if(usesD1Runtime)return action();
   // Production source writes must announce their mutation before touching
   // Firestore. Without identity or D1 acknowledgement, fail closed.
   const token=headers().get("x-vercel-oidc-token");

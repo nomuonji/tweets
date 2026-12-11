@@ -18,6 +18,13 @@ concurrency:
   group: agent-hq-buzz-harness-relay
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TWEETS_D1_RUNTIME: "1"
+
 jobs:
   consume:
     runs-on: ubuntu-latest
