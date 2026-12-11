@@ -1,7 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {Timestamp} from "firebase-admin/firestore";
 import {d1Request,D1PublisherError} from "@/lib/services/d1-runtime-client";
-import {encodeValue,decodeDocument,getField,isRecord,setDocument,updateDocument,type DocData} from "./document-codec";
+import {encodeValue,encodeAccountDocument,decodeDocument,getField,isRecord,setDocument,updateDocument,type DocData} from "./document-codec";
 type Transport=<T>(path:string,body?:unknown)=>Promise<T>;
 type Row={id:string;payload_json:string;revision:string;created_at:string;updated_at:string};
 type ReadResult={generation:number;row:Row|null};
@@ -169,8 +169,8 @@ export class D1Store{
     }
     const checks:{collections:CollectionCheck[];documents:ReadCheck[]}={collections:Array.from(t.collections,([path,generation])=>({path,generation})),documents:Array.from(t.reads,([path,r])=>{const ref=this.doc(path);return {path:ref.parent.path,id:ref.id,revision:r.row?.revision??null};})};
     const mutations:Mutation[]=Array.from(pending.values(),item=>{
-      if(item.ref.parent.path==="accounts"&&item.data!==null)throw Error("Credential projection must be migrated before account writes");
-      return {path:item.ref.parent.path,id:item.ref.id,expectedRevision:item.original?.revision??null,op:item.data===null?"delete":"set",...(item.data===null?{}:{payload:JSON.stringify(encodeValue(item.data)),createdAt:item.original?.created_at??now})};
+
+      return {path:item.ref.parent.path,id:item.ref.id,expectedRevision:item.original?.revision??null,op:item.data===null?"delete":"set",...(item.data===null?{}:{payload:JSON.stringify(item.ref.parent.path==="accounts"?encodeAccountDocument(item.data,item.ref.path,id):encodeValue(item.data)),createdAt:item.original?.created_at??now})};
     });
     if(!mutations.length&&!checks.collections.length&&!checks.documents.length)return [];
     const body={id,epoch:state.control.epoch,checks,mutations};
