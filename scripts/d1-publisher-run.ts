@@ -62,10 +62,13 @@ async function main(){
     if(refresh.failed.length)process.exitCode=1;
   }catch{console.warn("D1 credential refresh unavailable");process.exitCode=1;}
   try{
+    const data=await d1Request<{control:{mode:string}}>("data/status");
+    if(data.control.mode!=="active"){
     const status=await d1Request<Readiness>("readiness");
     const {mirrorPublisherReceipts,snapshotPublisher}=await import("@/lib/services/d1-publisher-source");
     await mirrorPublisherReceipts();
     if(!status.lastSnapshot||Date.now()-Date.parse(status.lastSnapshot.captured_at)>3600000||status.accounts.dirty>0||result.noDraftAccountIds.length>0)await snapshotPublisher();
+    }
   }catch{console.warn("D1 publication state retained; source staging/mirror deferred.");}
   if(result.failedAccountIds.length||result.noDraftAccountIds.length)process.exitCode=1;
 }
