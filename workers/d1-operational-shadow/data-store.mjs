@@ -7,7 +7,7 @@ const enc=new TextEncoder();
 async function digest(s){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(s))),x=>x.toString(16).padStart(2,"0")).join("");}
 async function parse(req){const text=await req.text();if(enc.encode(text).length>1300000)throw Error("body_limit");return JSON.parse(text);}
 export async function dataEndpoint(req,db,role){
-  if(!["source","scheduler","migration","validation"].includes(role))return reply({error:"forbidden"},403);
+  if(!["source","scheduler","migration","validation","data","refresh"].includes(role))return reply({error:"forbidden"},403);
   const path=new URL(req.url).pathname;
   try{
     const control=await first(db,"SELECT mode,epoch FROM data_store_control WHERE id=1");
@@ -15,7 +15,7 @@ export async function dataEndpoint(req,db,role){
     if(req.method!=="POST")return reply({error:"method_not_allowed"},405);
     const b=await parse(req);
     if(path.endsWith("/query")){
-      if(!["source","scheduler","validation","migration"].includes(role))return reply({error:"forbidden"},403);
+      if(!["source","scheduler","validation","migration","data","refresh"].includes(role))return reply({error:"forbidden"},403);
       const shadow=b.shadow===true;
       if(!shadow&&control.mode!=="active")return reply({error:"data_store_not_active"},409);
       // Only validation/migration can inspect the incomplete shadow through
@@ -32,7 +32,7 @@ export async function dataEndpoint(req,db,role){
       const result=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,"SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND id=?",b.collectionPath,b.id)]);
       return reply({generation:result[0].results[0].generation,row:result[1].results[0]??null});
     }
-    if(path.endsWith("/commit")&&["source","scheduler"].includes(role)){
+    if(path.endsWith("/commit")&&["source","scheduler","data","refresh"].includes(role)){
       if(control.mode!=="active"||!ID.test(b.id??"")||b.epoch!==control.epoch||!b.checks||!Array.isArray(b.checks.collections)||!Array.isArray(b.checks.documents)||!Array.isArray(b.mutations)||b.mutations.length>400||b.checks.collections.length>100||b.checks.documents.length>1000)return reply({error:"invalid_commit"},400);
       for(const c of b.checks.collections)if(!pathOk(c.path)||!Number.isSafeInteger(c.generation)||c.generation<0)return reply({error:"invalid_check"},400);
       for(const c of b.checks.documents)if(!pathOk(c.path)||!idOk(c.id)||(c.revision!==null&&typeof c.revision!=="string"))return reply({error:"invalid_check"},400);
