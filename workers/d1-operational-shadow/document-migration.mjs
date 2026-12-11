@@ -77,6 +77,14 @@ export async function documentMigrationEndpoint(req,db,role){
       await prep(db,"INSERT INTO document_migration_manifest VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",b.runId,b.collection,b.count,b.count,new Date().toISOString()).run();
       return response({ok:true});
     }
+    if(path.endsWith("/abort")){
+      // Finalize a partial run from receipts, even if a page was copied just
+      // before a source outage and its collection manifest was not created.
+      const totals=await first(db,"SELECT COUNT(DISTINCT collection_path) AS collections,COALESCE(SUM(source_count),0) AS source,COALESCE(SUM(verified_count),0) AS verified FROM document_migration_pages WHERE run_id=?",b.runId);
+      const reason=typeof b.reason==="string"&&/^[a-z0-9_]{1,120}$/.test(b.reason)?b.reason:"migration_interrupted";
+      await prep(db,"UPDATE document_migration_runs SET completed_at=?,status='partial',source_count=?,verified_count=?,collection_count=?,detail_json=? WHERE id=? AND status='running'",new Date().toISOString(),totals.source,totals.verified,totals.collections,JSON.stringify({scope:"shadow",reason}),b.runId).run();
+      return response({ok:true,status:"partial",verified:totals.verified});
+    }
     if(path.endsWith("/finish")){
       if(!["verified","partial"].includes(b.status)||!Number.isSafeInteger(b.collections)||!Number.isSafeInteger(b.count))return response({error:"invalid_finish"},400);
       const t=await first(db,"SELECT COUNT(*) AS collections,COALESCE(SUM(source_count),0) AS source,COALESCE(SUM(verified_count),0) AS verified FROM document_migration_manifest WHERE run_id=?",b.runId);
