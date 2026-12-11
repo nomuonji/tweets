@@ -21,7 +21,7 @@ export async function dataEndpoint(req,db,role){
       // Only validation/migration can inspect the incomplete shadow through
       // this generic endpoint; the application's active query path never falls back.
       if(shadow&&!["validation","migration"].includes(role))return reply({error:"forbidden"},403);
-      const q=compileDocumentQuery(b,shadow?"document_shadow":"data_documents");
+      const q=compileDocumentQuery(b,shadow?"document_shadow":"data_live_documents");
       const results=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,q.sql,...q.params)]);
       const generation=results[0].results[0].generation;
       if(b.expectedGeneration!==undefined&&b.expectedGeneration!==generation)return reply({error:"data_query_changed"},409);
@@ -29,7 +29,7 @@ export async function dataEndpoint(req,db,role){
     }
     if(path.endsWith("/get")){
       if(control.mode!=="active"||!pathOk(b.collectionPath)||!idOk(b.id))return reply({error:"invalid_or_inactive"},409);
-      const result=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,"SELECT id,payload_json,revision,created_at,updated_at FROM data_documents WHERE collection_path=? AND id=?",b.collectionPath,b.id)]);
+      const result=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,"SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND id=?",b.collectionPath,b.id)]);
       return reply({generation:result[0].results[0].generation,row:result[1].results[0]??null});
     }
     if(path.endsWith("/commit")&&["source","scheduler"].includes(role)){
@@ -50,9 +50,9 @@ export async function dataEndpoint(req,db,role){
       const mutations=JSON.stringify(b.mutations),checks=JSON.stringify(b.checks),now=new Date().toISOString();
       await db.batch([
         prep(db,"INSERT INTO data_commit_guards VALUES(?,?,?,?)",b.id,b.epoch,checks,mutations),
-        prep(db,`DELETE FROM data_documents WHERE EXISTS(SELECT 1 FROM json_each(?) m WHERE json_extract(m.value,'$.op')='delete' AND json_extract(m.value,'$.path')=data_documents.collection_path AND json_extract(m.value,'$.id')=data_documents.id)`,mutations),
+        prep(db,`DELETE FROM data_documents WHERE EXISTS(SELECT 1 FROM json_each(?) m WHERE json_extract(m.value,'$.op')='delete' AND json_extract(m.value,'$.path')<>'drafts' AND json_extract(m.value,'$.path')=data_documents.collection_path AND json_extract(m.value,'$.id')=data_documents.id)`,mutations),
         prep(db,`INSERT INTO data_documents(collection_path,id,payload_json,revision,created_at,updated_at)
-          SELECT json_extract(value,'$.path'),json_extract(value,'$.id'),json_extract(value,'$.payload'),?,json_extract(value,'$.createdAt'),? FROM json_each(?) WHERE json_extract(value,'$.op')='set'
+          SELECT json_extract(value,'$.path'),json_extract(value,'$.id'),json_extract(value,'$.payload'),?,json_extract(value,'$.createdAt'),? FROM json_each(?) WHERE json_extract(value,'$.op')='set' AND json_extract(value,'$.path')<>'drafts'
           ON CONFLICT(collection_path,id) DO UPDATE SET payload_json=excluded.payload_json,revision=excluded.revision,updated_at=excluded.updated_at`,b.id,now,mutations),
         prep(db,"INSERT INTO data_commit_receipts VALUES(?,?,?,?,?)",b.id,hash,b.epoch,now,b.mutations.length),
         prep(db,"DELETE FROM data_commit_guards WHERE id=?",b.id),
