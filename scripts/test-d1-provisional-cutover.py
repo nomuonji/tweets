@@ -69,4 +69,45 @@ class Cutover(unittest.TestCase):
   with self.assertRaises(sqlite3.IntegrityError):self.commit("a3",[self.mutation("accounts","a",{**a,"token_meta":{"access_token":"secret"}},"a2")])
   with self.assertRaises(sqlite3.IntegrityError):self.db.execute("INSERT INTO publisher_source_mutations(id,account_id,opened_at_ms) VALUES('m','a',?)",(NOW,))
   with self.assertRaises(sqlite3.IntegrityError):self.db.execute("INSERT INTO publisher_snapshots VALUES('s',0,'now',1,1,0)")
+ def test_id_cursor_and_keyed_delete_cost(self):
+  self.db.executemany("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",[("history",f"{i:05d}",'{}',"r",T,T) for i in range(14000)])
+  self.db.commit()
+  def measured(sql,args):
+   steps=[0]
+   def progress():steps[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:rows=self.db.execute(sql,args).fetchall()
+   finally:self.db.set_progress_handler(None,0)
+   return rows,steps[0]
+  old,cost_old=measured("SELECT id FROM data_live_documents WHERE collection_path=? ORDER BY id LIMIT 200 OFFSET 12000",("history",))
+  new,cost_new=measured("SELECT id FROM data_live_documents WHERE collection_path=? AND id>? ORDER BY id LIMIT 200 OFFSET 0",("history","11999"))
+  self.assertEqual(old,new)
+  self.assertLess(cost_new,cost_old/5,(cost_old,cost_new))
+  print(f"SQLite VM progress ticks (100 ops): OFFSET={cost_old}, keyset={cost_new}")
+  # Execute the actual worker SQL, not a separate equivalent implementation.
+  worker=(BASE.parents[2]/"workers/d1-operational-shadow/data-store.mjs").read_text()
+  import re
+  sql=re.search(r"`(DELETE FROM data_documents WHERE \(collection_path,id\) IN .*?)`",worker).group(1)
+  mutations=json.dumps([{"path":"history","id":"12000","op":"delete"},{"path":"history","id":"12001","op":"set"}])
+  plan=self.db.execute("EXPLAIN QUERY PLAN "+sql,(mutations,)).fetchall()
+  self.assertTrue(any("SEARCH data_documents USING PRIMARY KEY" in p[3] for p in plan),plan)
+  self.db.execute(sql,(mutations,))
+  self.assertIsNone(self.get("history","12000"))
+  self.assertIsNotNone(self.get("history","12001"))
+  self.assertEqual(self.db.execute("SELECT COUNT(*) FROM data_documents WHERE collection_path='history'").fetchone()[0],13999)
+ def test_budget_sql_with_real_sqlite(self):
+  self.db.executescript((BASE/"0010_data_read_budget.sql").read_text())
+  import re
+  code=(BASE.parents[2]/"workers/d1-operational-shadow/read-budget.mjs").read_text()
+  reserve=re.search(r"`(INSERT INTO data_read_budget[\s\S]*?)`",code).group(1)
+  settle=re.search(r'"(UPDATE data_read_budget SET charged_rows=charged_rows\+\?.*?)"',code).group(1)
+  day="2026-12-11"
+  for _ in range(8):self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,1)
+  self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,0)
+  self.db.execute(settle,(-49800,day,50000))
+  self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,0)
+  self.db.execute(settle,(-49000,day,50000))
+  self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,1)
+  self.assertEqual(self.db.execute("SELECT charged_rows FROM data_read_budget WHERE quota_day=?",(day,)).fetchone()[0],351200)
+  self.assertEqual(self.db.execute(reserve,("2026-12-12",50000,400000)).rowcount,1)
 if __name__=="__main__":unittest.main()
