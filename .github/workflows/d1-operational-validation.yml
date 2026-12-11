@@ -6,6 +6,7 @@ on:
       - "workers/d1-operational-shadow/**"
       - "scripts/d1-document-migration.ts"
       - "scripts/test-d1-migration-budget.mjs"
+      - "scripts/test-d1-read-budget.mjs"
       - ".github/workflows/d1-operational-validation.yml"
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - "scripts/test-d1-document-query.mjs"
       - "scripts/d1-document-migration.ts"
       - "scripts/test-d1-migration-budget.mjs"
+      - "scripts/test-d1-read-budget.mjs"
       - "scripts/test-d1-publisher-runtime.ts"
       - "scripts/d1-publisher-run.ts"
       - "src/lib/services/d1-*.ts"
@@ -49,6 +51,7 @@ jobs:
           python3 scripts/test-d1-provisional-cutover.py
           node scripts/test-d1-document-query.mjs
           node scripts/test-d1-migration-budget.mjs
+          node scripts/test-d1-read-budget.mjs
       - name: OIDC signature and claim regression
         run: node scripts/test-d1-shadow-oidc.mjs
       - uses: actions/setup-node@v4
