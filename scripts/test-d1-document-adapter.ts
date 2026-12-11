@@ -31,6 +31,29 @@ async function main(){
   const batch=store.batch();batch.set(r,{count:FieldValue.increment(3)},{merge:true});batch.update(r,{extra:"ok"});await batch.commit();
   assert.deepEqual((await r.get()).data(),{count:5,extra:"ok"});
   await r.delete();assert.equal((await r.get()).exists,false);
+  // More than two pages, with an explicit initial offset. The cursor must
+  // use raw IDs even when field projection excludes all order fields.
+  const pages:{after?:unknown[];offset?:number;limit?:number}[]=[];
+  const fixtures=Array.from({length:641},(_,i)=>({id:String(i).padStart(4,"0"),payload_json:JSON.stringify({value:i}),revision:"r",created_at:now,updated_at:now}));
+  let changed=false;
+  const scan=new D1Store(async <T>(route:string,body?:unknown)=>{
+    assert.equal(route,"query");
+    const b=body as {after?:string[];offset?:number;limit:number;orders:{field:string;direction:string}[];expectedGeneration?:number};
+    pages.push(b);
+    const desc=b.orders[0]?.direction==="desc";
+    let rows=desc?fixtures.slice().reverse():fixtures.slice();
+    if(b.after?.length)rows=rows.filter(x=>desc?x.id<b.after![0]:x.id>b.after![0]);
+    return {generation:changed&&pages.length>1?2:1,rows:rows.slice(b.offset??0,(b.offset??0)+b.limit),order:["__name__"]} as T;
+  });
+  const asc=await scan.collection("test").offset(7).limit(410).select("value").get();
+  assert.deepEqual(asc.docs.map(x=>x.id),fixtures.slice(7,417).map(x=>x.id));
+  assert.deepEqual(pages.map(p=>[p.offset,p.after??null]),[[7,null],[0,["0206"]],[0,["0406"]]]);
+  pages.length=0;
+  const desc=await scan.collection("test").orderBy(FieldPath.documentId(),"desc").startAfter("0630").limit(420).get();
+  assert.deepEqual(desc.docs.map(x=>x.id),fixtures.slice(210,630).reverse().map(x=>x.id));
+  assert.equal(pages[1].offset,0);
+  pages.length=0;changed=true;
+  await assert.rejects(()=>scan.collection("test").get(),D1Conflict);
   const oldSecret=process.env.FIREBASE_SERVICE_ACCOUNT;
   process.env.FIREBASE_SERVICE_ACCOUNT="synthetic-test-key-only";
   try{
