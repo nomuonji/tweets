@@ -1,4 +1,5 @@
 import {compileDocumentQuery,pathOk,idOk} from "./document-query.mjs";
+import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,emitUsage} from "./read-budget.mjs";
 const reply=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"}});
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const first=async(db,sql,...args)=>prep(db,sql,...args).first();
@@ -22,7 +23,13 @@ export async function dataEndpoint(req,db,role){
       // this generic endpoint; the application's active query path never falls back.
       if(shadow&&!["validation","migration"].includes(role))return reply({error:"forbidden"},403);
       const q=compileDocumentQuery(b,shadow?"document_shadow":"data_live_documents");
+      const budgeted=isBudgeted(role,"query",b.collectionPath);
+      const reservation=budgeted?await reserveReadBudget(db):null;
+      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted"},429);
       const results=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,q.sql,...q.params)]);
+      const usage=batchUsage(results);
+      emitUsage(role,"query",b.collectionPath,usage);
+      await settleReadBudget(db,reservation,usage);
       const generation=results[0].results[0].generation;
       if(b.expectedGeneration!==undefined&&b.expectedGeneration!==generation)return reply({error:"data_query_changed"},409);
       return reply({authority:shadow?"shadow":"d1",generation,rows:results[1].results,order:q.order,rowsRead:results[1].meta?.rows_read??null});
@@ -30,6 +37,7 @@ export async function dataEndpoint(req,db,role){
     if(path.endsWith("/get")){
       if(control.mode!=="active"||!pathOk(b.collectionPath)||!idOk(b.id))return reply({error:"invalid_or_inactive"},409);
       const result=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,"SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND id=?",b.collectionPath,b.id)]);
+      emitUsage(role,"get",b.collectionPath,batchUsage(result));
       return reply({generation:result[0].results[0].generation,row:result[1].results[0]??null});
     }
     if(path.endsWith("/commit")&&["source","scheduler","data","refresh"].includes(role)){
@@ -48,20 +56,29 @@ export async function dataEndpoint(req,db,role){
       const prior=await first(db,"SELECT digest FROM data_commit_receipts WHERE id=?",b.id);
       if(prior)return reply({ok:prior.digest===hash,replayed:true},prior.digest===hash?200:409);
       const mutations=JSON.stringify(b.mutations),checks=JSON.stringify(b.checks),now=new Date().toISOString();
-      await db.batch([
+      const budgeted=isBudgeted(role,"commit");
+      const reservation=budgeted?await reserveReadBudget(db):null;
+      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted"},429);
+      const results=await db.batch([
         prep(db,"INSERT INTO data_commit_guards VALUES(?,?,?,?)",b.id,b.epoch,checks,mutations),
-        prep(db,`DELETE FROM data_documents WHERE EXISTS(SELECT 1 FROM json_each(?) m WHERE json_extract(m.value,'$.op')='delete' AND json_extract(m.value,'$.path')<>'drafts' AND json_extract(m.value,'$.path')=data_documents.collection_path AND json_extract(m.value,'$.id')=data_documents.id)`,mutations),
+        // Do not scan the overlay on ordinary set-only commits. Explicit
+        // deletes probe the composite primary key rather than the entire table.
+        ...(b.mutations.some(m=>m.op==="delete"&&m.path!=="drafts")?[prep(db,`DELETE FROM data_documents WHERE (collection_path,id) IN (SELECT json_extract(value,'$.path'),json_extract(value,'$.id') FROM json_each(?) WHERE json_extract(value,'$.op')='delete' AND json_extract(value,'$.path')<>'drafts')`,mutations)]:[]),
         prep(db,`INSERT INTO data_documents(collection_path,id,payload_json,revision,created_at,updated_at)
           SELECT json_extract(value,'$.path'),json_extract(value,'$.id'),json_extract(value,'$.payload'),?,json_extract(value,'$.createdAt'),? FROM json_each(?) WHERE json_extract(value,'$.op')='set' AND json_extract(value,'$.path')<>'drafts'
           ON CONFLICT(collection_path,id) DO UPDATE SET payload_json=excluded.payload_json,revision=excluded.revision,updated_at=excluded.updated_at`,b.id,now,mutations),
         prep(db,"INSERT INTO data_commit_receipts VALUES(?,?,?,?,?)",b.id,hash,b.epoch,now,b.mutations.length),
         prep(db,"DELETE FROM data_commit_guards WHERE id=?",b.id),
       ]);
+      const usage=batchUsage(results);
+      emitUsage(role,"commit",null,usage);
+      await settleReadBudget(db,reservation,usage);
       return reply({ok:true,revision:b.id,updatedAt:now});
     }
     return reply({error:"not_found"},404);
   }catch(e){
     const message=String(e?.message??"");
+    if(/quota|daily (?:row |read |write )?limit|rows? (?:read|written) limit|free tier daily/i.test(message))return reply({error:"data_provider_quota_exhausted"},429);
     return reply({error:/data_transaction_conflict|data_operational_projection_not_ready|UNIQUE constraint/.test(message)?"data_conflict":"data_store_unavailable"},/data_transaction_conflict|data_operational_projection_not_ready|UNIQUE constraint/.test(message)?409:503);
   }
 }
