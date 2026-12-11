@@ -2,7 +2,7 @@ import { withD1SourceMutation } from "./d1-source-fence";
 import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { DateTime } from "luxon";
 import type { DocumentData, QueryDocumentSnapshot } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase/admin";
+import { adminDb, usesD1Runtime } from "@/lib/firebase/admin";
 import type { DraftDoc, AccountDoc, PostDoc } from "@/lib/types";
 import {
   classifyThreadsApiError,
@@ -478,6 +478,7 @@ async function processAccount(
 /** Publish exactly one already-saved draft. Used by the dashboard and MCP; it
  * shares the scheduler's lock, duplicate guard, recovery and persistence path. */
 export async function publishExistingDraft(draftId: string, expectedUpdatedAt: string): Promise<PostDoc> {
+  if(usesD1Runtime)throw Error("Manual publication is temporarily locked during D1 cutover; scheduled publishing remains active.");
   return withD1SourceMutation({draftId},()=>publishExistingDraftLegacy(draftId,expectedUpdatedAt));
 }
 async function publishExistingDraftLegacy(draftId: string, expectedUpdatedAt: string): Promise<PostDoc> {
