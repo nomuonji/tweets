@@ -14,8 +14,12 @@ class Cutover(unittest.TestCase):
   self.seed("accounts","a",{"concept":"original","character_version":2})
   self.seed("strategy_preparation","s",{"revision":1})
   self.seed("drafts","old",{"status":"scheduled"})
+  if self._testMethodName=="test_indexed_guard_cost_and_equivalence":
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",'{}',"a"*64,T,T) for i in range(14000)])
   self.db.executescript((BASE/"0009_provisional_live_cutover.sql").read_text())
-  self.db.execute("INSERT INTO data_cutover VALUES(1,?,3,'pending')",(T,))
+  self.db.execute("INSERT INTO data_cutover VALUES(1,?,(SELECT COUNT(*) FROM document_shadow),'pending')",(T,))
+  if self._testMethodName!="test_indexed_guard_cost_and_equivalence":
+   self.db.executescript((BASE/"0011_indexed_commit_guard.sql").read_text())
   self.db.commit()
  def tearDown(self):self.db.close()
  def seed(self,p,id,v):self.db.execute("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",(p,id,json.dumps(v),"a"*64,T,T))
@@ -95,6 +99,46 @@ class Cutover(unittest.TestCase):
   self.assertIsNone(self.get("history","12000"))
   self.assertIsNotNone(self.get("history","12001"))
   self.assertEqual(self.db.execute("SELECT COUNT(*) FROM data_documents WHERE collection_path='history'").fetchone()[0],13999)
+ def test_indexed_guard_cost_and_equivalence(self):
+  # The production baseline is frozen and almost entirely in document_shadow.
+  # Compare identical actual trigger transactions before/after the migration.
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("baseline_history","00001",'{}',"new",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00002","gone",T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00001","older-tombstone",T))
+  self.commit("draft-seed",[self.mutation("drafts","d",self.draft())])
+  cases=[("baseline_history","00000"),("baseline_history","00001"),("baseline_history","00002"),("baseline_history","missing"),("accounts","a"),("accounts","missing"),("drafts","d"),("drafts","old")]
+  checks=[{"path":p,"id":i,"revision":(self.get(p,i) or (None,None))[1]} for p,i in cases]
+  checks.extend({"path":"baseline_history","id":f"{i:05d}","revision":T} for i in range(100,200))
+  def probe(doc_checks, mutations=(), epoch=2, generations=()):
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.execute("SAVEPOINT guard_cost")
+   self.db.set_progress_handler(progress,100)
+   try:
+    self.db.execute("INSERT INTO data_commit_guards VALUES(?,?,?,?)",("cost-probe",epoch,json.dumps({"documents":doc_checks,"collections":generations}),json.dumps(mutations)))
+    return True,ticks[0]
+   except sqlite3.IntegrityError:
+    return False,ticks[0]
+   finally:
+    self.db.set_progress_handler(None,0)
+    self.db.execute("ROLLBACK TO guard_cost")
+    self.db.execute("RELEASE guard_cost")
+  def decisions():
+   result=[probe(checks)[0],probe([],epoch=1)[0],probe([],generations=[{"path":"drafts","generation":-1}])[0]]
+   for row in checks[:len(cases)]:
+    result.extend([probe([row])[0],probe([{**row,"revision":"wrong"}])[0]])
+   for row in checks[:4]:
+    m=self.mutation(row["path"],row["id"],{"v":1},row["revision"])
+    result.extend([probe([], [m])[0],probe([], [{**m,"expectedRevision":"wrong"}])[0]])
+   return result
+  old_decisions=decisions()
+  ok,old=probe(checks);self.assertTrue(ok)
+  self.db.executescript((BASE/"0011_indexed_commit_guard.sql").read_text())
+  self.assertEqual(decisions(),old_decisions)
+  self.assertEqual(old_decisions,[True,False,False]+[True,False]*12)
+  ok,new=probe(checks);self.assertTrue(ok)
+  self.assertLess(new,old/5,(old,new))
+  print(f"CAS trigger SQLite VM ticks (100 ops): before={old}, after={new}")
  def test_budget_sql_with_real_sqlite(self):
   self.db.executescript((BASE/"0010_data_read_budget.sql").read_text())
   import re
