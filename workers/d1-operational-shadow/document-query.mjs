@@ -34,7 +34,7 @@ function comparison(f,op,v,params){
   return "("+(e.type==="text"?f.type+"='text'":f.type+" IN ('integer','real')")+" AND "+f.expr+op+"?)";
 }
 export function compileDocumentQuery(input,table="data_documents"){
-  if(!["data_documents","document_shadow"].includes(table)||!pathOk(input.collectionPath))throw Error("invalid_collection");
+  if(!["data_documents","document_shadow","data_live_documents"].includes(table)||!pathOk(input.collectionPath))throw Error("invalid_collection");
   const filters=input.filters??[],orders=input.orders??[];
   if(!Array.isArray(filters)||filters.length>12||!Array.isArray(orders)||orders.length>4)throw Error("invalid_query");
   const params=[input.collectionPath],clauses=["collection_path=?"];
