@@ -27,7 +27,8 @@ export async function settleReadBudget(db,reservation,usage){
   if(!reservation||usage.rowsRead===null)return;
   // A small allowance covers admission/control/settlement statements. Charge
   // actual overrun rather than clipping it; future requests then fail closed.
-  const delta=usage.rowsRead+20-reservation.amount;
+  // Minimum charge bounds the number of metering writes as well as reads.
+  const delta=Math.max(200,usage.rowsRead+20)-reservation.amount;
   try{
     await db.prepare("UPDATE data_read_budget SET charged_rows=charged_rows+? WHERE quota_day=? AND charged_rows>=?").bind(delta,reservation.day,reservation.amount).run();
   }catch{
