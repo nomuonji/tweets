@@ -3,11 +3,16 @@ import { FieldPath, Timestamp, GeoPoint, DocumentReference } from "firebase-admi
 import { adminDb } from "@/lib/firebase/admin";
 import { d1Request, D1PublisherError } from "@/lib/services/d1-runtime-client";
 const RUN="github-"+(process.env.GITHUB_RUN_ID??"manual")+"-"+(process.env.GITHUB_RUN_ATTEMPT??"1");
-const MAX_DOCS=Number(process.env.D1_MIGRATION_MAX_DOCS??8000);
+const MAX_DOCS=Math.min(3500,Math.max(1,Number(process.env.D1_MIGRATION_MAX_DOCS??3500)));
+// Reserve the other 1500 units for metadata enumeration and count probes.
+// This is a conservative request/read estimate, not provider billing telemetry.
+let sourceUnits=0;
+const MAX_SOURCE_UNITS=5000;
+function charge(n:number){if(!Number.isSafeInteger(n)||n<0||sourceUnits+n>MAX_SOURCE_UNITS)throw Error("source_read_budget_exhausted");sourceUnits+=n;}
 const MAX_BYTES=Number(process.env.D1_MIGRATION_MAX_BYTES??100000000);
 const MAX_MS=Math.min(35,Math.max(1,Number(process.env.D1_MIGRATION_MAX_MINUTES??30)))*60000;
-let stage="begin",activeCollection="";
-const safeError=(error:unknown)=>error instanceof D1PublisherError?`http_${error.status}_${/^[a-z0-9_]{1,80}$/.test(error.kind)?error.kind:"other"}`:error instanceof Error&&/^[a-z_]{1,80}$/.test(error.message)?error.message:error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name)?error.name:"source_or_transport_error";
+let stage="begin",activeCollection="",runOpened=false;
+const safeError=(error:unknown)=>((error as {code?:unknown})?.code===8||/RESOURCE_EXHAUSTED|Quota exceeded/i.test(error instanceof Error?error.message:""))?"firestore_quota_exhausted":error instanceof D1PublisherError?`http_${error.status}_${/^[a-z0-9_]{1,80}$/.test(error.kind)?error.kind:"other"}`:error instanceof Error&&/^[a-z_]{1,80}$/.test(error.message)?error.message:error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name)?error.name:"source_or_transport_error";
 const started=Date.now();
 const tag="__tweets_d1_type";
 const hash=(s:string)=>createHash("sha256").update(s,"utf8").digest("hex");
@@ -69,7 +74,7 @@ async function submit(collection:string,rows:Row[]){
       if(!r.ok||r.verified!==rows.length)throw Error("readback_mismatch");
       return;
     }catch(error){
-      const transient=error instanceof D1PublisherError?[429,500,502,503,504].includes(error.status):error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name);
+      const transient=error instanceof D1PublisherError?[500,502,503,504].includes(error.status):error instanceof Error&&["AbortError","TimeoutError","TypeError"].includes(error.name);
       if(!transient||attempt===2)throw error;
       console.warn(JSON.stringify({collection,stage:"page_retry",attempt:attempt+1,error:safeError(error)}));
       await new Promise(r=>setTimeout(r,1000*(attempt+1)));
@@ -77,15 +82,20 @@ async function submit(collection:string,rows:Row[]){
   }
 }
 async function main(){
-  await d1Request("migration/begin",{runId:RUN});
-  const root=await adminDb.listCollections();
+  const reservation=await d1Request<{granted:boolean;quotaDay:string;reservedReads:number}>("migration/reserve-read-budget",{runId:RUN});
+  if(!reservation.granted){console.log(JSON.stringify({operation:"migration_skipped",reason:"daily_read_budget_reserved",quotaDay:reservation.quotaDay}));return;}
+  await d1Request("migration/begin",{runId:RUN});runOpened=true;
+  charge(1);const root=await adminDb.listCollections();
   const knownParents=new Set(["accounts","strategy_preparation","operator_contexts","products","owned_content_sources","owned_content_items","buzz_harness_runs"]);
   const pending=root.slice();
   // Discover nested paths even for already-copied parents, including missing
   // parent documents returned by listDocuments. No document payload is logged.
   for(const c of root.filter(c=>knownParents.has(c.id))){
-    const refs=await c.listDocuments();
-    for(const ref of refs)pending.push(...await ref.listCollections());
+    // Bound metadata discovery instead of enumerating unbounded parent refs.
+    charge(1);const parentCount=(await c.count().get()).data().count;
+    if(parentCount>700||sourceUnits+parentCount*2+1>MAX_SOURCE_UNITS)throw Error("nested_discovery_budget_requires_cursor");
+    charge(parentCount+1);const refs=await c.listDocuments();
+    for(const ref of refs){charge(1);pending.push(...await ref.listCollections());}
   }
   const priority=["accounts","drafts","buzz_fallback_packets","buzz_harness_runs","external_posts","external_post_observations","posts"];
   const rank=(c:FirebaseFirestore.CollectionReference)=>{const i=priority.indexOf(c.path);return i<0?(c.path.includes("/")?6.5:7):i;};
@@ -96,12 +106,12 @@ async function main(){
   for(const c of pending){
     activeCollection=c.path;stage="source_count";
     if(total>=MAX_DOCS||bytes>=MAX_BYTES||Date.now()-started>MAX_MS){complete=false;reason="bounded_run_budget";break;}
-    const sourceCount=(await c.count().get()).data().count;
+    charge(10);const sourceCount=(await c.count().get()).data().count;
     const prior=coverage.get(c.path);
     let cursor:string|undefined,base=0;
     if(prior?.last_id){
       // Resume only a verified prefix with matching source membership count.
-      const prefix=(await c.where(FieldPath.documentId(),"<=",prior.last_id).count().get()).data().count;
+      charge(10);const prefix=(await c.where(FieldPath.documentId(),"<=",prior.last_id).count().get()).data().count;
       if(prefix===prior.count){cursor=prior.last_id;base=prefix;}
       else console.log(JSON.stringify({collection:c.path,reason:"prefix_membership_changed_recheck",sourcePrefix:prefix,d1Prefix:prior.count}));
     }
@@ -111,11 +121,11 @@ async function main(){
     }
     let count=0,exhausted=false;
     for(;;){
-      const pageLimit=Math.min(100,MAX_DOCS-total-count);
+      const pageLimit=Math.min(50,MAX_DOCS-total-count,MAX_SOURCE_UNITS-sourceUnits-10);
       if(pageLimit<=0||Date.now()-started>MAX_MS||bytes>=MAX_BYTES){complete=false;reason="bounded_run_budget";break;}
       let query=c.orderBy(FieldPath.documentId()).limit(pageLimit);
       if(cursor)query=query.startAfter(cursor);
-      stage="source_read";const snap=await query.get();
+      stage="source_read";charge(pageLimit);const snap=await query.get();
       stage="encode_and_copy";
       if(!snap.size){exhausted=true;break;}
       let rows:Row[]=[],pageBytes=0;
@@ -125,7 +135,7 @@ async function main(){
         const payload=JSON.stringify(encode(c.path==="accounts"?protectedAccount(doc.ref.path,data,updated):data));
         const size=Buffer.byteLength(payload,"utf8");
         if(size>900000)throw Error("document_exceeds_migration_body_limit");
-        if(rows.length&&(pageBytes+size>300000||rows.length>=80)){await submit(c.path,rows);rows=[];pageBytes=0;}
+        if(rows.length&&(pageBytes+size>100000||rows.length>=30)){await submit(c.path,rows);rows=[];pageBytes=0;}
         rows.push({id:doc.id,payload,hash:hash(payload),updated,created});
         pageBytes+=size;bytes+=size;count++;
       }
@@ -136,7 +146,7 @@ async function main(){
     // A manifest describes this run's verified suffix, not the entire collection.
     stage="collection_manifest";await d1Request("migration/collection",{runId:RUN,collection:c.path,count});
     total+=count;collections++;
-    const finalSourceCount=(await c.count().get()).data().count;
+    charge(10);const finalSourceCount=(await c.count().get()).data().count;
     const {items:latest}=await d1Request<{items:{collection_path:string;count:number;last_id:string}[]}>("migration/coverage");
     const actual=latest.find(x=>x.collection_path===c.path)?.count??0;
     const done=(exhausted||base+count===sourceCount)&&finalSourceCount===actual;
@@ -146,12 +156,12 @@ async function main(){
   }
   const fullyCovered=statusRows.length===pending.length&&statusRows.every(r=>r.complete);
   const result=await d1Request("migration/finish",{runId:RUN,status:fullyCovered?"verified":"partial",collections,count:total,scope:"historical root + known nested prefix coverage; final delta and unknown nested audit remain",reason:fullyCovered?null:reason});
-  console.log(JSON.stringify({operation:"document_migration_resume",rootCount:root.length,knownPaths:pending.length,completedPaths:statusRows.filter(r=>r.complete).length,newlyVerified:total,bytes,fullyCovered,reason,result}));
+  console.log(JSON.stringify({operation:"document_migration_resume",rootCount:root.length,knownPaths:pending.length,completedPaths:statusRows.filter(r=>r.complete).length,newlyVerified:total,bytes,fullyCovered,reason,sourceUnits,result}));
   if(!fullyCovered)process.exitCode=1;
 }
 main().catch(async(error:unknown)=>{
   // Do not log exception bodies containing Firestore payload or credentials.
   console.error(JSON.stringify({message:"D1 document migration failed; verified pages retained; live publisher unaffected.",collection:activeCollection,stage,error:safeError(error)}));
-  try{await d1Request("migration/finish",{runId:RUN,status:"partial",collections,count:total,scope:"shadow",reason:"validation_or_source_failure"});}catch{}
+  if(runOpened)try{await d1Request("migration/abort",{runId:RUN,reason:safeError(error)});}catch{}
   process.exitCode=1;
 });

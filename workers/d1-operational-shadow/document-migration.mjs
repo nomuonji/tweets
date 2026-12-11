@@ -3,6 +3,7 @@ const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Con
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const first=async(db,sql,...args)=>prep(db,sql,...args).first();
 const MAX_BYTES=1400000;
+const pacificDay=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const ID=/^[^/\x00-\x1f]{1,1500}$/u;
 const pathOk=p=>typeof p==="string"&&p.length<=6000&&p.split("/").length%2===1&&p.split("/").every(x=>ID.test(x));
 const runOk=s=>typeof s==="string"&&/^[a-zA-Z0-9_.:-]{1,120}$/.test(s);
@@ -31,6 +32,13 @@ export async function documentMigrationEndpoint(req,db,role){
   try{
     const b=await body(req);
     if(!runOk(b.runId))return response({error:"invalid_run"},400);
+    if(path.endsWith("/reserve-read-budget")){
+      // One conservative migration allowance per Pacific quota day. Never grant
+      // a second allowance on retry or workflow rerun; a crash burns the grant.
+      const day=pacificDay();
+      const result=await prep(db,"INSERT INTO document_migration_budget(quota_day,run_id,reserved_reads,reserved_at) VALUES(?,?,5000,?) ON CONFLICT DO NOTHING",day,b.runId,new Date().toISOString()).run();
+      return response({granted:result.meta?.changes===1,quotaDay:day,reservedReads:5000});
+    }
     if(path.endsWith("/begin")){
       await prep(db,"INSERT INTO document_migration_runs(id,started_at,status) VALUES(?,?,'running') ON CONFLICT(id) DO NOTHING",b.runId,new Date().toISOString()).run();
       return response({ok:true});
@@ -69,6 +77,14 @@ export async function documentMigrationEndpoint(req,db,role){
       await prep(db,"INSERT INTO document_migration_manifest VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",b.runId,b.collection,b.count,b.count,new Date().toISOString()).run();
       return response({ok:true});
     }
+    if(path.endsWith("/abort")){
+      // Finalize a partial run from receipts, even if a page was copied just
+      // before a source outage and its collection manifest was not created.
+      const totals=await first(db,"SELECT COUNT(DISTINCT collection_path) AS collections,COALESCE(SUM(source_count),0) AS source,COALESCE(SUM(verified_count),0) AS verified FROM document_migration_pages WHERE run_id=?",b.runId);
+      const reason=typeof b.reason==="string"&&/^[a-z0-9_]{1,120}$/.test(b.reason)?b.reason:"migration_interrupted";
+      await prep(db,"UPDATE document_migration_runs SET completed_at=?,status='partial',source_count=?,verified_count=?,collection_count=?,detail_json=? WHERE id=? AND status='running'",new Date().toISOString(),totals.source,totals.verified,totals.collections,JSON.stringify({scope:"shadow",reason}),b.runId).run();
+      return response({ok:true,status:"partial",verified:totals.verified});
+    }
     if(path.endsWith("/finish")){
       if(!["verified","partial"].includes(b.status)||!Number.isSafeInteger(b.collections)||!Number.isSafeInteger(b.count))return response({error:"invalid_finish"},400);
       const t=await first(db,"SELECT COUNT(*) AS collections,COALESCE(SUM(source_count),0) AS source,COALESCE(SUM(verified_count),0) AS verified FROM document_migration_manifest WHERE run_id=?",b.runId);
@@ -77,5 +93,11 @@ export async function documentMigrationEndpoint(req,db,role){
       return response({ok:true,collections:t.collections,count:t.verified,status:b.status});
     }
     return response({error:"not_found"},404);
-  }catch{return response({error:"migration_validation_or_storage_error"},503);}
+  }catch(e){
+    // Do not expose raw errors (may contain data); distinguish quota and
+    // capacity from other failures so the runner does not retry a hard limit.
+    const message=String(e?.message??"");
+    const kind=/quota|daily limit|rows (read|written) limit/i.test(message)?"migration_d1_quota":/too (large|big|many)|SQLITE_TOOBIG|statement length/i.test(message)?"migration_d1_size_limit":"migration_validation_or_storage_error";
+    return response({error:kind},kind==="migration_d1_quota"?429:kind==="migration_d1_size_limit"?413:503);
+  }
 }
