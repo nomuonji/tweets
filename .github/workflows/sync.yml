@@ -5,6 +5,13 @@ on:
   schedule:
     - cron: "0 */6 * * *"
 
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TWEETS_D1_RUNTIME: "1"
+
 jobs:
   sync:
     runs-on: ubuntu-latest
