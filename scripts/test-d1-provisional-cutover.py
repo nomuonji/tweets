@@ -14,8 +14,12 @@ class Cutover(unittest.TestCase):
   self.seed("accounts","a",{"concept":"original","character_version":2})
   self.seed("strategy_preparation","s",{"revision":1})
   self.seed("drafts","old",{"status":"scheduled"})
+  if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost"):
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z"}),"a"*64,T,T) for i in range(14000)])
   self.db.executescript((BASE/"0009_provisional_live_cutover.sql").read_text())
-  self.db.execute("INSERT INTO data_cutover VALUES(1,?,3,'pending')",(T,))
+  self.db.execute("INSERT INTO data_cutover VALUES(1,?,(SELECT COUNT(*) FROM document_shadow),'pending')",(T,))
+  if self._testMethodName!="test_indexed_guard_cost_and_equivalence":
+   self.db.executescript((BASE/"0011_indexed_commit_guard.sql").read_text())
   self.db.commit()
  def tearDown(self):self.db.close()
  def seed(self,p,id,v):self.db.execute("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",(p,id,json.dumps(v),"a"*64,T,T))
@@ -69,4 +73,110 @@ class Cutover(unittest.TestCase):
   with self.assertRaises(sqlite3.IntegrityError):self.commit("a3",[self.mutation("accounts","a",{**a,"token_meta":{"access_token":"secret"}},"a2")])
   with self.assertRaises(sqlite3.IntegrityError):self.db.execute("INSERT INTO publisher_source_mutations(id,account_id,opened_at_ms) VALUES('m','a',?)",(NOW,))
   with self.assertRaises(sqlite3.IntegrityError):self.db.execute("INSERT INTO publisher_snapshots VALUES('s',0,'now',1,1,0)")
+ def test_id_cursor_and_keyed_delete_cost(self):
+  self.db.executemany("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",[("history",f"{i:05d}",'{}',"r",T,T) for i in range(14000)])
+  self.db.commit()
+  def measured(sql,args):
+   steps=[0]
+   def progress():steps[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:rows=self.db.execute(sql,args).fetchall()
+   finally:self.db.set_progress_handler(None,0)
+   return rows,steps[0]
+  old,cost_old=measured("SELECT id FROM data_live_documents WHERE collection_path=? ORDER BY id LIMIT 200 OFFSET 12000",("history",))
+  new,cost_new=measured("SELECT id FROM data_live_documents WHERE collection_path=? AND id>? ORDER BY id LIMIT 200 OFFSET 0",("history","11999"))
+  self.assertEqual(old,new)
+  self.assertLess(cost_new,cost_old/5,(cost_old,cost_new))
+  print(f"SQLite VM progress ticks (100 ops): OFFSET={cost_old}, keyset={cost_new}")
+  # Execute the actual worker SQL, not a separate equivalent implementation.
+  worker=(BASE.parents[2]/"workers/d1-operational-shadow/data-store.mjs").read_text()
+  import re
+  sql=re.search(r"`(DELETE FROM data_documents WHERE \(collection_path,id\) IN .*?)`",worker).group(1)
+  mutations=json.dumps([{"path":"history","id":"12000","op":"delete"},{"path":"history","id":"12001","op":"set"}])
+  plan=self.db.execute("EXPLAIN QUERY PLAN "+sql,(mutations,)).fetchall()
+  self.assertTrue(any("SEARCH data_documents USING PRIMARY KEY" in p[3] for p in plan),plan)
+  self.db.execute(sql,(mutations,))
+  self.assertIsNone(self.get("history","12000"))
+  self.assertIsNotNone(self.get("history","12001"))
+  self.assertEqual(self.db.execute("SELECT COUNT(*) FROM data_documents WHERE collection_path='history'").fetchone()[0],13999)
+ def test_indexed_guard_cost_and_equivalence(self):
+  # The production baseline is frozen and almost entirely in document_shadow.
+  # Compare identical actual trigger transactions before/after the migration.
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("baseline_history","00001",'{}',"new",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00002","gone",T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00001","older-tombstone",T))
+  self.commit("draft-seed",[self.mutation("drafts","d",self.draft())])
+  cases=[("baseline_history","00000"),("baseline_history","00001"),("baseline_history","00002"),("baseline_history","missing"),("accounts","a"),("accounts","missing"),("drafts","d"),("drafts","old")]
+  checks=[{"path":p,"id":i,"revision":(self.get(p,i) or (None,None))[1]} for p,i in cases]
+  checks.extend({"path":"baseline_history","id":f"{i:05d}","revision":T} for i in range(100,200))
+  def probe(doc_checks, mutations=(), epoch=2, generations=()):
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.execute("SAVEPOINT guard_cost")
+   self.db.set_progress_handler(progress,100)
+   try:
+    self.db.execute("INSERT INTO data_commit_guards VALUES(?,?,?,?)",("cost-probe",epoch,json.dumps({"documents":doc_checks,"collections":generations}),json.dumps(mutations)))
+    return True,ticks[0]
+   except sqlite3.IntegrityError:
+    return False,ticks[0]
+   finally:
+    self.db.set_progress_handler(None,0)
+    self.db.execute("ROLLBACK TO guard_cost")
+    self.db.execute("RELEASE guard_cost")
+  def decisions():
+   result=[probe(checks)[0],probe([],epoch=1)[0],probe([],generations=[{"path":"drafts","generation":-1}])[0]]
+   for row in checks[:len(cases)]:
+    result.extend([probe([row])[0],probe([{**row,"revision":"wrong"}])[0]])
+   for row in checks[:4]:
+    m=self.mutation(row["path"],row["id"],{"v":1},row["revision"])
+    result.extend([probe([], [m])[0],probe([], [{**m,"expectedRevision":"wrong"}])[0]])
+   return result
+  old_decisions=decisions()
+  ok,old=probe(checks);self.assertTrue(ok)
+  self.db.executescript((BASE/"0011_indexed_commit_guard.sql").read_text())
+  self.assertEqual(decisions(),old_decisions)
+  self.assertEqual(old_decisions,[True,False,False]+[True,False]*12)
+  ok,new=probe(checks);self.assertTrue(ok)
+  self.assertLess(new,old/5,(old,new))
+  print(f"CAS trigger SQLite VM ticks (100 ops): before={old}, after={new}")
+ def test_account_date_index_cost(self):
+  # Use the exact filter/order shape observed in D1 Insights and real live view.
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("baseline_history","00001",json.dumps({"account_id":"7","created_at":"2026-12-20T00:00:00Z"}),"r",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00007","r",T))
+  sql="""SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents
+    WHERE collection_path=? AND (json_type(payload_json,'$.account_id')='text' AND json_extract(payload_json,'$.account_id')=?)
+    AND (json_type(payload_json,'$.created_at')='text' AND json_extract(payload_json,'$.created_at')>=?)
+    AND json_type(payload_json,'$.created_at') IS NOT NULL ORDER BY json_extract(payload_json,'$.created_at') ASC,id ASC LIMIT ? OFFSET ?"""
+  args=("baseline_history","7","2026-12-01",200,0)
+  def measure():
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(sql,args).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  before,old=measure()
+  self.db.executescript((BASE/"0012_account_created_query_index.sql").read_text())
+  after,new=measure()
+  self.assertEqual(before,after)
+  self.assertIn("00001",[r[0] for r in after])
+  self.assertNotIn("00007",[r[0] for r in after])
+  plan=self.db.execute("EXPLAIN QUERY PLAN "+sql,args).fetchall()
+  self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
+  self.assertLess(new,old/5,(old,new))
+  print(f"Account/date SQLite VM ticks (100 ops): before={old}, after={new}")
+ def test_budget_sql_with_real_sqlite(self):
+  self.db.executescript((BASE/"0010_data_read_budget.sql").read_text())
+  import re
+  code=(BASE.parents[2]/"workers/d1-operational-shadow/read-budget.mjs").read_text()
+  reserve=re.search(r"`(INSERT INTO data_read_budget[\s\S]*?)`",code).group(1)
+  settle=re.search(r'"(UPDATE data_read_budget SET charged_rows=charged_rows\+\?.*?)"',code).group(1)
+  day="2026-12-11"
+  for _ in range(8):self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,1)
+  self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,0)
+  self.db.execute(settle,(-49800,day,50000))
+  self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,0)
+  self.db.execute(settle,(-49000,day,50000))
+  self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,1)
+  self.assertEqual(self.db.execute("SELECT charged_rows FROM data_read_budget WHERE quota_day=?",(day,)).fetchone()[0],351200)
+  self.assertEqual(self.db.execute(reserve,("2026-12-12",50000,400000)).rowcount,1)
 if __name__=="__main__":unittest.main()

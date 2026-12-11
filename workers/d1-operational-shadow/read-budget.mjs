@@ -1,0 +1,42 @@
+// Admission is shared across non-publisher generic data roles. The reserve
+// protects concurrent requests; it is not an engine-enforced per-query limit.
+// Failed/unknown outcomes burn their reservation. Never retry a hard quota.
+export const DAILY_LIMIT=400000;
+export const RESERVE_ROWS=50000;
+export function isBudgeted(role,operation,path){
+  if(role==="scheduler"||role==="refresh")return false;
+  // Point lookups are cheap and native publisher endpoints do not use this
+  // module. Keep operational inventory accessible even when research pauses.
+  if(operation==="get")return false;
+  return !(operation==="query"&&(path==="accounts"||path==="drafts"));
+}
+export async function reserveReadBudget(db,now=new Date()){
+  const day=now.toISOString().slice(0,10);
+  const r=await db.prepare(`INSERT INTO data_read_budget(quota_day,charged_rows,admitted_requests)
+    VALUES(?,?,1) ON CONFLICT(quota_day) DO UPDATE SET
+    charged_rows=charged_rows+excluded.charged_rows,admitted_requests=admitted_requests+1
+    WHERE charged_rows+excluded.charged_rows<=?`).bind(day,RESERVE_ROWS,DAILY_LIMIT).run();
+  return r.meta?.changes===1?{day,amount:RESERVE_ROWS}:null;
+}
+export function batchUsage(results){
+  const sum=key=>results.every(r=>Number.isSafeInteger(r.meta?.[key])&&r.meta[key]>=0)?
+    results.reduce((n,r)=>n+r.meta[key],0):null;
+  return {rowsRead:sum("rows_read"),rowsWritten:sum("rows_written")};
+}
+export async function settleReadBudget(db,reservation,usage){
+  if(!reservation||usage.rowsRead===null)return;
+  // A small allowance covers admission/control/settlement statements. Charge
+  // actual overrun rather than clipping it; future requests then fail closed.
+  // Minimum charge bounds the number of metering writes as well as reads.
+  const delta=Math.max(200,usage.rowsRead+20)-reservation.amount;
+  try{
+    await db.prepare("UPDATE data_read_budget SET charged_rows=charged_rows+? WHERE quota_day=? AND charged_rows>=?").bind(delta,reservation.day,reservation.amount).run();
+  }catch{
+    // Never turn a successfully committed business transaction into a retry.
+    // The reservation remains charged if settlement could not be confirmed.
+    console.warn(JSON.stringify({event:"d1_budget_settlement_unconfirmed"}));
+  }
+}
+export function emitUsage(role,operation,path,usage){
+  console.log(JSON.stringify({event:"d1_data_usage",role,operation,collection:typeof path==="string"?path.split("/")[0]:null,...usage}));
+}

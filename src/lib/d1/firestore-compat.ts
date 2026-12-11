@@ -127,13 +127,20 @@ export class D1Store{
   async readQuery(query:D1Query){
     const spec=query.spec;let generation:number|undefined;
     const all:D1DocumentSnapshot[]=[];let offset=spec.offset??0;
+    // A document-ID order has a type-stable, unique indexed cursor. Keep the
+    // original OFFSET semantics for other orders (mixed Firestore value types
+    // cannot safely be represented by the current scalar SQL range compiler).
+    const orders=effectiveOrders(spec);
+    const keyset=orders.length===1&&orders[0].field==="__name__";
+    let after=spec.after;
     const total=spec.limit??MAX_DOCS+1;
     while(all.length<total){
       const limit=Math.min(200,total-all.length);
-      const r=await this.transport<QueryResult>("query",{...spec,limit,offset,...(generation===undefined?{}:{expectedGeneration:generation})});
+      const r=await this.transport<QueryResult>("query",{...spec,limit,offset,after,...(generation===undefined?{}:{expectedGeneration:generation})});
       if(generation!==undefined&&generation!==r.generation)throw new D1Conflict();generation=r.generation;
       for(const row of r.rows)all.push(new D1DocumentSnapshot(this.collection(spec.collectionPath).doc(row.id),row,spec.select));
-      offset+=r.rows.length;
+      if(keyset&&r.rows.length){after=[r.rows[r.rows.length-1].id];offset=0;}
+      else offset+=r.rows.length;
       if(r.rows.length<limit)break;
       if(all.length>MAX_DOCS)throw Error("Query exceeds bounded document limit");
     }
@@ -177,7 +184,7 @@ export class D1Store{
     // Retry an uncertain transport with exactly the same commit ID and bytes.
     for(let i=0;i<3;i++){
       try{const r=await this.transport<{ok:boolean;updatedAt?:string}>("commit",body);if(!r.ok)throw new D1Conflict();return mutations.map(()=>({writeTime:timestamp(r.updatedAt??now)}));}
-      catch(e){if(e instanceof D1PublisherError&&e.status===409)throw new D1Conflict();if(e instanceof D1Conflict||i===2)throw e;}
+      catch(e){if(e instanceof D1PublisherError&&e.status===409)throw new D1Conflict();if(e instanceof D1Conflict||(e instanceof D1PublisherError&&e.status===429)||i===2)throw e;}
     }
     throw Error("D1 commit unavailable");
   }
