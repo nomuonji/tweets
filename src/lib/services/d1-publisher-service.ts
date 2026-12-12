@@ -58,8 +58,12 @@ export async function executeD1Schedules():Promise<Summary>{
       const decision=selectSlot(findDueSlots(a.postSchedule??[],now,cursor),now,360);
       if(decision.action==="none")continue;
       if(decision.action==="skip"){
-        await d1Request("skip",{accountId:row.id,slotMs:decision.consumeThrough.toMillis(),epoch:control.epoch});
-        summary.staleSkippedCount++;continue;
+        const skipped=await d1Request<{ok:boolean}>("skip",{accountId:row.id,slotMs:decision.consumeThrough.toMillis(),epoch:control.epoch});
+        // A concurrent cursor/authority/lock change can reject this update
+        // with HTTP 200 and ok:false. Do not report an unconfirmed skip.
+        if(skipped.ok===true)summary.staleSkippedCount++;
+        else summary.failedAccountIds.push(row.id);
+        continue;
       }
       const {claim}=await d1Request<{claim:Claim|null}>("claim",{id:randomUUID(),accountId:row.id,slotMs:decision.slot.toMillis(),epoch:control.epoch});
       if(!claim){summary.noDraftAccountIds.push(row.id);continue;}
