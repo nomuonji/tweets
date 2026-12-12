@@ -24,9 +24,14 @@ const cases=[
  ["immutable subject",{...claims,sub:"repo:nomuonji@63096515/tweets@1080860740:ref:refs/heads/main"},true],
 ];
 for(const [label,c,expected] of cases) assert.equal(await verifyGitHubToken(await sign(c),async()=>[jwk],now),expected,label);
+const scheduledMigration={...claims,workflow_ref:"nomuonji/tweets/.github/workflows/d1-data-migration.yml@refs/heads/main",event_name:"schedule"};
+assert.equal(await verifyGitHubToken(await sign(scheduledMigration),async()=>[jwk],now,"migration"),true);
+assert.equal(await verifyGitHubToken(await sign(scheduledMigration),async()=>[jwk],now,"validation"),false);
+assert.equal(await verifyGitHubToken(await sign({...scheduledMigration,ref:"refs/heads/untrusted"}),async()=>[jwk],now,"migration"),false);
+assert.equal(await verifyGitHubToken(await sign({...scheduledMigration,event_name:"pull_request"}),async()=>[jwk],now,"migration"),false);
 const good=await sign(claims);const parts=good.split(".");parts[2]=(parts[2][0]==="A"?"B":"A")+parts[2].slice(1);
 assert.equal(await verifyGitHubToken(parts.join("."),async()=>[jwk],now),false);
 assert.equal(await verifyGitHubToken(await sign(claims,{alg:"none",kid:"fixture"}),async()=>[jwk],now),false);
 const r=await worker.fetch(new Request("https://example.invalid/v1/shadow/status"),{DB:{batch(){throw Error("unauthorized DB access")}}});
 assert.equal(r.status,401);
-console.log("11 OIDC and unauthorized access regression cases passed.");
+console.log("15 OIDC and unauthorized access regression cases passed.");

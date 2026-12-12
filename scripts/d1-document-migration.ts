@@ -1,6 +1,6 @@
 import { FieldPath } from "firebase-admin/firestore";
 import {hash,rev,encode,protectedAccount} from "@/lib/d1/migration-codec";
-import { adminDb } from "@/lib/firebase/admin";
+import {getLegacySource} from "@/lib/firebase/legacy-source";
 import { d1Request, D1PublisherError } from "@/lib/services/d1-runtime-client";
 const RUN="github-"+(process.env.GITHUB_RUN_ID??"manual")+"-"+(process.env.GITHUB_RUN_ATTEMPT??"1");
 const MAX_DOCS=Math.min(3500,Math.max(1,Number(process.env.D1_MIGRATION_MAX_DOCS??3500)));
@@ -39,7 +39,7 @@ async function main(){
   const reservation=await d1Request<{granted:boolean;quotaDay:string;reservedReads:number}>("migration/reserve-read-budget",{runId:RUN});
   if(!reservation.granted){console.log(JSON.stringify({operation:"migration_skipped",reason:"daily_read_budget_reserved",quotaDay:reservation.quotaDay}));return;}
   await d1Request("migration/begin",{runId:RUN});runOpened=true;
-  charge(1);const root=await adminDb.listCollections();
+  charge(1);const root=await getLegacySource().db.listCollections();
   const knownParents=new Set(["accounts","strategy_preparation","operator_contexts","products","owned_content_sources","owned_content_items","buzz_harness_runs"]);
   const pending=root.slice();
   // Discover nested paths even for already-copied parents, including missing

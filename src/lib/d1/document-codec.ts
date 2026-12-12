@@ -1,6 +1,7 @@
 // Lossless Firestore value codec used only at the application boundary.
 import { Timestamp, GeoPoint, FieldValue } from "firebase-admin/firestore";
 import {openCredential,sealCredential} from "@/lib/services/d1-credential-box";
+import {openWithCompatibleKey} from "./envelope-key-compat";
 import { createCipheriv,createDecipheriv,hkdfSync,randomBytes } from "node:crypto";
 export type DocData=Record<string,unknown>;
 const tag="__tweets_d1_type";
@@ -42,18 +43,24 @@ export function decodeValue(v:unknown,reference:(p:string)=>unknown):unknown{
   }
   return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,decodeValue(x,reference)]));
 }
-export function decodeDocument(payload:string,path:string,revision:string,reference:(p:string)=>unknown):DocData{
+export function decodeDocument(payload:string,path:string,revision:string,reference:(p:string)=>unknown,includeCredentials=true):DocData{
   const value=decodeValue(JSON.parse(payload),reference);
   if(!isRecord(value))throw Error("Invalid document payload");
+  const account=path.startsWith("accounts/")&&path.split("/").length===2;
+  if(account&&!includeCredentials){
+    // A configuration-only caller must never decrypt or return credentials.
+    for(const k of ["token_meta","credentials","__d1_account_credentials","__d1_publisher_box","__d1_envelope_revision","__d1_credential_updated_ms","__d1_credential_expires_ms"])delete value[k];
+    return value;
+  }
   const envelope=value.__d1_account_credentials;
   if(path.startsWith("accounts/")&&path.split("/").length===2&&isRecord(envelope)){
-    const secret=process.env.FIREBASE_SERVICE_ACCOUNT;
-    if(!secret)throw Error("Document account envelope key missing");
-    const salt=Buffer.from(String(envelope.salt),"base64url");
-    const key=Buffer.from(hkdfSync("sha256",Buffer.from(secret),salt,"tweets-d1-document-account-v1",32));
-    const decipher=createDecipheriv("aes-256-gcm",key,Buffer.from(String(envelope.iv),"base64url"));
-    decipher.setAAD(Buffer.from(path+"\0"+String(value.__d1_envelope_revision??revision)));decipher.setAuthTag(Buffer.from(String(envelope.tag),"base64url"));
-    const raw=Buffer.concat([decipher.update(Buffer.from(String(envelope.ciphertext),"base64url")),decipher.final()]).toString("utf8");
+    const raw=openWithCompatibleKey(secret=>{
+      const salt=Buffer.from(String(envelope.salt),"base64url");
+      const key=Buffer.from(hkdfSync("sha256",Buffer.from(secret),salt,"tweets-d1-document-account-v1",32));
+      const decipher=createDecipheriv("aes-256-gcm",key,Buffer.from(String(envelope.iv),"base64url"));
+      decipher.setAAD(Buffer.from(path+"\0"+String(value.__d1_envelope_revision??revision)));decipher.setAuthTag(Buffer.from(String(envelope.tag),"base64url"));
+      return Buffer.concat([decipher.update(Buffer.from(String(envelope.ciphertext),"base64url")),decipher.final()]).toString("utf8");
+    });
     const restored=decodeValue(JSON.parse(raw),reference);
     if(!isRecord(restored))throw Error("Invalid credential envelope");
     delete value.__d1_account_credentials;Object.assign(value,restored);

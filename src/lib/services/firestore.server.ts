@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { adminDb } from "@/lib/firebase/admin";
+import type {D1DocumentSnapshot} from "@/lib/d1/firestore-compat";
 import {
   AccountDoc,
   PostDoc,
@@ -15,21 +16,21 @@ import { DateTime } from "luxon";
 import { belongsToCharacterVersion } from "@/lib/character-version";
 
 // --- Account Functions ---
-export async function getAccounts(): Promise<AccountDoc[]> {
+export async function getAccounts(includeCredentials = true): Promise<AccountDoc[]> {
     const snapshot = await adminDb.collection("accounts").orderBy("created_at", "asc").get();
     return snapshot.docs.map(doc => {
-        const data = { ...(doc.data() ?? {}) };
+        const data = { ...((includeCredentials?doc.data():(doc as unknown as D1DocumentSnapshot).dataWithoutCredentials()) ?? {}) };
         delete data.promoReplyRate; // Legacy, ignored reply lottery setting.
         return { id: doc.id, ...data } as AccountDoc;
     });
 }
 
-export async function getAccount(id: string): Promise<AccountDoc | null> {
+export async function getAccount(id: string, includeCredentials = true): Promise<AccountDoc | null> {
     const doc = await adminDb.collection("accounts").doc(id).get();
     if (!doc.exists) {
         return null;
     }
-    const data = { ...(doc.data() ?? {}) };
+    const data = { ...((includeCredentials?doc.data():(doc as unknown as D1DocumentSnapshot).dataWithoutCredentials()) ?? {}) };
     delete data.promoReplyRate; // Never expose an inert probability setting.
     return { id: doc.id, ...data } as AccountDoc;
 }

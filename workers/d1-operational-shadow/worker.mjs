@@ -26,7 +26,7 @@ export function validClaims(c,now,role='validation'){
     ["repo:nomuonji/tweets:ref:refs/heads/main","repo:nomuonji@63096515/tweets@1080860740:ref:refs/heads/main"].includes(c.sub) &&
     c.repository==="nomuonji/tweets" && c.repository_id==="1080860740" &&
     c.repository_owner_id==="63096515" && c.ref==="refs/heads/main" &&
-    (data?DATA_WORKFLOWS.includes(c.workflow_ref):c.workflow_ref===(scheduler?SCHEDULER_WORKFLOW:refresh?REFRESH_WORKFLOW:migration?MIGRATION_WORKFLOW:WORKFLOW)) && (data?["push","workflow_dispatch","schedule"]:scheduler?["push","workflow_dispatch","schedule","workflow_run"]:refresh?["push","workflow_dispatch","schedule"]:["push","workflow_dispatch"]).includes(c.event_name) &&
+    (data?DATA_WORKFLOWS.includes(c.workflow_ref):c.workflow_ref===(scheduler?SCHEDULER_WORKFLOW:refresh?REFRESH_WORKFLOW:migration?MIGRATION_WORKFLOW:WORKFLOW)) && (data?["push","workflow_dispatch","schedule"]:scheduler?["push","workflow_dispatch","schedule","workflow_run"]:refresh||migration?["push","workflow_dispatch","schedule"]:["push","workflow_dispatch"]).includes(c.event_name) &&
     c.runner_environment==="github-hosted" &&
     Number.isInteger(c.exp)&&Number.isInteger(c.iat)&&Number.isInteger(c.nbf)&&
     c.exp>now && c.iat<=now+30 && c.nbf<=now+30 && c.exp>c.iat && c.exp-c.iat<=600;

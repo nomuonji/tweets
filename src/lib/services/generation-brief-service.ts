@@ -226,7 +226,7 @@ export async function buildGenerationBrief(
   accountId: string,
   requested?: number,
 ): Promise<GenerationBrief> {
-  const account = await getAccount(accountId);
+  const account = await getAccount(accountId,false);
   if (!account) throw new Error("Account not found.");
   const characterVersion = getCharacterVersion(account);
 
