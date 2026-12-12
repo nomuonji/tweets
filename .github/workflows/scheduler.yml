@@ -11,6 +11,8 @@ on:
     - cron: "7,22,37,52 * * * *"
   workflow_run:
     # Recovery wake-ups from independently scheduled maintenance jobs.
+    # A maintenance failure or timeout cannot veto the independent D1 publisher.
+    # Same-repository main scheduled events only; cancelled/skipped are excluded.
     workflows: ["Refresh Tokens", "Sync Posts", "Threads Performance Snapshots", "External Discovery"]
     types: [completed]
     branches: [main]
@@ -25,7 +27,7 @@ concurrency:
 
 jobs:
   run:
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     permissions:
       contents: read
       id-token: write
