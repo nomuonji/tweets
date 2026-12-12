@@ -8,7 +8,8 @@ import type { ExternalPostDoc, ExternalPostObservationDoc } from "@/lib/types";
 const WORK="buzz_replenishment_work", BRIEFS="buzz_editorial_briefs";
 const accountIdSchema=z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/);
 const str=(n:number)=>z.string().trim().min(1).max(n);
-const refSource=z.object({postId:str(200),receiptId:str(200)}).strict();
+const sourceId=str(200).refine(v=>!v.includes("/")&&!/[\x00-\x1f]/.test(v),"Invalid document ID");
+const refSource=z.object({postId:sourceId,receiptId:sourceId}).strict();
 const primarySource=z.object({url:z.string().url().max(1500).refine(v=>v.startsWith("https://")),checkedAt:str(50),verifiedFacts:str(1500),limits:str(1000)}).strict();
 export const editorialNoteShape=z.object({
  accountId:accountIdSchema,characterVersion:z.number().int().positive(),workFingerprint:z.string().regex(/^[a-f0-9]{64}$/),
@@ -53,7 +54,8 @@ export async function saveEditorialReferenceNote(input:unknown,store=adminDb,now
   if(!Array.isArray(notes)||!Array.isArray(bundles))throw Error("Invalid editorial note or bundle store");
   const existing=notes.find(n=>n.id===id);
   if(existing)return {noteId:id,replayed:true,note:existing};
-  if(b.exists&&b.get("characterVersion")!==x.characterVersion)throw Error("Brief parent version changed; do not relabel old bundles");
+  // The parent version labels strict bundles, not version-explicit notes.
+  // Preserve it verbatim, even when a newer account needs reference notes.
   const sources:WorkSource[]=Array.isArray(w.get("research.sources"))?w.get("research.sources"):[];
   const evidence:Array<{id:string;url:string;author:string;createdAt:string;fetchedAt:string;receiptId:string;textHash:string;queryId:string;lane:string;origin:string;metrics:Record<string,unknown>;observation:string}>=[]; let expiry=now+72*3600000;
   for(const r of x.sourceRefs){
@@ -65,7 +67,7 @@ export async function saveEditorialReferenceNote(input:unknown,store=adminDb,now
    const post={...p.data(),id:p.id} as ExternalPostDoc,receipt={...o.data(),id:o.id} as ExternalPostObservationDoc;
    if(post.text!==source.post.text||receipt.text_hash!==source.receipt.text_hash||receipt.target_account_id!==x.accountId||receipt.discovery_origin!=="account_keyword"||!verifyEvidenceSources([receipt],new Map([[post.id,post]]),now).verified.length)throw Error("Canonical source verification failed");
    expiry=Math.min(expiry,Date.parse(receipt.fetched_at)+30*86400000,Date.parse(receipt.created_at)+365*86400000);
-   evidence.push({id:post.id,url:post.url,author:post.author_handle,createdAt:receipt.created_at,fetchedAt:receipt.fetched_at,receiptId:receipt.id,textHash:receipt.text_hash,queryId:receipt.discovery_query_id,lane:receipt.discovery_mode,origin:receipt.discovery_origin,metrics:Object.fromEntries(Object.entries(post.metrics??{}).filter(([,v])=>v!==null&&v!==undefined)),observation:x.observation});
+   evidence.push({id:post.id,url:post.url,author:post.author_handle,createdAt:receipt.created_at,fetchedAt:receipt.fetched_at,receiptId:receipt.id,textHash:receipt.text_hash,queryId:receipt.discovery_query_id,lane:receipt.discovery_mode,origin:receipt.discovery_origin,metrics:Object.fromEntries(Object.entries(receipt.metrics??{}).filter(([,v])=>v!==null&&v!==undefined)),observation:x.observation});
   }
   for(const p of x.primarySources){const t=Date.parse(p.checkedAt);if(!Number.isFinite(t)||t>now||t<now-86400000)throw Error("Primary source observation is stale or future-dated");expiry=Math.min(expiry,t+72*3600000);}
   if(expiry<=now)throw Error("Editorial evidence expired");
