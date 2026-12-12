@@ -63,6 +63,25 @@ async function main(){
     const restored=decodeDocument(encoded,"accounts/test","revision1",p=>p);
     assert.deepEqual(restored,account);
     assert.throws(()=>decodeDocument(encoded,"accounts/test","revision2",p=>p));
+    process.env.FIREBASE_SERVICE_ACCOUNT="wrong-key";
+    assert.throws(()=>decodeDocument(encoded,"accounts/test","revision1",p=>p),/authentication failed/);
+    assert.deepEqual(decodeDocument(encoded,"accounts/test","revision1",p=>p,false),{platform:"threads",handle:"test"});
+    rows.set("accounts/test",{id:"test",payload_json:encoded,revision:"revision1",created_at:now,updated_at:now});
+    const snap=await store.doc("accounts/test").get();
+    assert.deepEqual(snap.dataWithoutCredentials(),{platform:"threads",handle:"test"});
+    assert.throws(()=>snap.data(),/authentication failed/);
+    await assert.rejects(()=>new D1Store(async <T>()=>({generation:0,row:null} as T)).doc("test/a").get().then(x=>x.dataWithoutCredentials()));
+
+    const json=JSON.stringify({private_key:"synthetic",client_email:"synthetic@example.invalid"});
+    process.env.FIREBASE_SERVICE_ACCOUNT=Buffer.from(json).toString("base64");
+    const base64Envelope=JSON.stringify(encodeAccountDocument(account,"accounts/test","revision3"));
+    process.env.FIREBASE_SERVICE_ACCOUNT=JSON.stringify(JSON.parse(json),null,2);
+    assert.deepEqual(decodeDocument(base64Envelope,"accounts/test","revision3",p=>p),account);
+    process.env.FIREBASE_SERVICE_ACCOUNT="invalid-fixture-only";
+    process.env.TWEETS_D1_RUNTIME="0";
+    const runtime=await import("@/lib/firebase/admin");
+    assert.equal(runtime.usesD1Runtime,true);
+    assert(runtime.adminDb instanceof D1Store);
   }finally{if(oldSecret===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT;else process.env.FIREBASE_SERVICE_ACCOUNT=oldSecret;}
   console.log("D1 document adapter regressions: typed values, field transforms, transaction retry, batch and document ID.");
 }
