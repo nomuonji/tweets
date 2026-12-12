@@ -74,18 +74,18 @@ function normalizeBudget(value: unknown): number | null {
 }
 
 /**
- * Budget lives in Firestore so the cron runtime and the MCP server agree on it.
+ * Budget lives in D1 so the cron runtime and the MCP server agree on it.
  * The env var stays as a fallback for runtimes that cannot read the doc.
  */
 async function resolveRapidApiBudget(): Promise<{
   budget: number | null;
-  source: "firestore" | "env" | "none";
+  source: "d1" | "env" | "none";
 }> {
   try {
     const snapshot = await adminDb.collection(BUDGET_COLLECTION).doc(BUDGET_DOC).get();
     const data = snapshot.data() ?? {};
     if (snapshot.exists && BUDGET_FIELD in data) {
-      return { budget: normalizeBudget(data[BUDGET_FIELD]), source: "firestore" };
+      return { budget: normalizeBudget(data[BUDGET_FIELD]), source: "d1" };
     }
   } catch (error) {
     console.warn("[Usage] Could not read the stored API budget; falling back to env.", error);
@@ -150,7 +150,7 @@ export async function reserveRapidApiRequest(
       ? normalizeBudget(budgetData[BUDGET_FIELD])
       : normalizeBudget(Number(process.env.RAPIDAPI_MONTHLY_BUDGET ?? ""));
     const budgetSource: RapidApiBudgetState["budgetSource"] =
-      hasStoredBudget ? "firestore" : configured === null ? "none" : "env";
+      hasStoredBudget ? "d1" : configured === null ? "none" : "env";
 
     if (configured === null) {
       throw new Error("RapidAPI requests are blocked because no positive monthly budget is configured.");
@@ -187,7 +187,7 @@ export type RapidApiBudgetState = {
   month: string;
   count: number;
   budget: number | null;
-  budgetSource: "firestore" | "env" | "none";
+  budgetSource: "d1" | "env" | "none";
   remaining: number | null;
   exhausted: boolean;
 };
