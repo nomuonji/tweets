@@ -197,3 +197,78 @@ assert.equal(withBreakout.patterns[0].medianExposureLift, 1);
 assert.equal(withBreakout.patterns[0].outliersAtLeast3x, 1);
 
 console.log("Performance-learning tests passed.");
+
+
+// Exercise the actual analysis entrypoints in a separate mocked runtime.
+// Shared D1 quota failures must escape the per-account catch and fail the run;
+// unrelated account failures must not stop the next account.
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { D1PublisherError } from "@/lib/services/d1-runtime-client";
+import { isDiscoveryD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
+async function verifyAnalysisAdmissionBoundary(script: string, blocked: boolean) {
+  const source = readFileSync(script, "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  }}).outputText;
+  const attempts: string[] = [];
+  const errors: string[] = [];
+  const accounts = ["a", "b", "c"].map(id => ({
+    id, handle: id, platform: "threads", connected: true, autoPostEnabled: true,
+  }));
+  const quota = new D1PublisherError(429, "data_read_budget_exhausted");
+  let resolveDone!: () => void;
+  const done = new Promise<void>(resolve => { resolveDone = resolve; });
+  let exitCode = 0;
+  const vmProcess = { argv: [], exit(code: number) { exitCode = code; resolveDone(); } };
+  const chain = {
+    where(_field: string, _op: string, value: string) {
+      if (accounts.some(a => a.id === value)) attempts.push(value);
+      return chain;
+    },
+    limit() { return chain; },
+    async get() { throw blocked ? quota : new Error("individual failure"); },
+  };
+  const datetime = { minus() { return datetime; }, toISO() { return "2026-12-01T00:00:00Z"; } };
+  const deps: Record<string, unknown> = {
+    "firebase-admin/firestore": {},
+    "luxon": { DateTime: { utc: () => datetime } },
+    "@/lib/character-version": { getCharacterVersion: () => 1, belongsToCharacterVersion: () => true },
+    "@/lib/account-gates": { isPerformanceLearningEnabled: () => true, isDiscoveryEnabled: () => false },
+    "@/lib/firebase/admin": { adminDb: { collection: () => chain } },
+    "@/lib/pattern": {},
+    "@/lib/performance-cohorts": {},
+    "@/lib/performance-snapshots": {},
+    "@/lib/services/firestore.server": { getAccounts: async () => accounts },
+    "@/lib/services/insight-service": {},
+    "@/lib/discovery-budget-boundary": { isDiscoveryD1AdmissionBlocked },
+  };
+  runInNewContext(compiled, {
+    exports: {}, require(name: string) {
+      assert.ok(name in deps, "unexpected import: " + name);
+      return deps[name];
+    },
+    process: vmProcess,
+    console: {
+      log(message: string) { if (message.includes("Updated ")) resolveDone(); },
+      error(message: string) { errors.push(message); },
+      warn() {},
+    },
+  });
+  await done;
+  assert.deepEqual(attempts, blocked ? ["a"] : ["a", "b", "c"], script);
+  assert.equal(exitCode, blocked ? 1 : 0, script);
+  assert.equal(errors.length, blocked ? 1 : 3, script);
+}
+async function verifyAnalysisAdmissionBoundaries() {
+  for (const script of ["scripts/analyze-patterns.ts", "scripts/analyze-legacy-cohorts.ts"]) {
+    await verifyAnalysisAdmissionBoundary(script, true);
+    await verifyAnalysisAdmissionBoundary(script, false);
+  }
+  console.log("Analysis shared-budget stop regression passed.");
+}
+void verifyAnalysisAdmissionBoundaries().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
