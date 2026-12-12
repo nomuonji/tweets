@@ -14,8 +14,8 @@ class Cutover(unittest.TestCase):
   self.seed("accounts","a",{"concept":"original","character_version":2})
   self.seed("strategy_preparation","s",{"revision":1})
   self.seed("drafts","old",{"status":"scheduled"})
-  if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost","test_relay_recent_posts_order_and_cost"):
-   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z"}),"a"*64,T,T) for i in range(14000)])
+  if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost","test_relay_recent_posts_order_and_cost","test_recent_post_ordered_query_cost"):
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z","character_version":i%3+1}),"a"*64,T,T) for i in range(14000)])
   self.db.executescript((BASE/"0009_provisional_live_cutover.sql").read_text())
   self.db.execute("INSERT INTO data_cutover VALUES(1,?,(SELECT COUNT(*) FROM document_shadow),'pending')",(T,))
   if self._testMethodName!="test_indexed_guard_cost_and_equivalence":
@@ -205,5 +205,34 @@ class Cutover(unittest.TestCase):
   self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
   self.assertLess(new_ticks,old_ticks/5,(old_ticks,new_ticks))
   print(f"Relay recent posts SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}")
+
+ def test_recent_post_ordered_query_cost(self):
+  self.db.executescript((BASE/"0012_account_created_query_index.sql").read_text())
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("baseline_history","zz-new",json.dumps({"account_id":"7","created_at":"2026-12-31T00:00:00Z","character_version":2}),"r",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00007","gone",T))
+  base="SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND (json_type(payload_json,'$.account_id')='text' AND json_extract(payload_json,'$.account_id')=?)"
+  date=" AND (json_type(payload_json,'$.created_at')='text' AND json_extract(payload_json,'$.created_at')>=?)"
+  order=" AND json_type(payload_json,'$.created_at') IS NOT NULL ORDER BY json_extract(payload_json,'$.created_at') DESC,id DESC LIMIT ? OFFSET ?"
+  def measure(sql,args):
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(sql,args).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  for version in (None,2):
+   version_sql="" if version is None else " AND (json_type(payload_json,'$.character_version') IN ('integer','real') AND json_extract(payload_json,'$.character_version')=?)"
+   args=("baseline_history","7")+(() if version is None else (version,))
+   old,old_ticks=measure(base+version_sql+order,args+(50,0))
+   sql=base+version_sql+date+order
+   new_args=args+("1970-01-01T00:00:00Z",50,0)
+   new,new_ticks=measure(sql,new_args)
+   self.assertEqual(old,new)
+   self.assertEqual(new[0][0],"zz-new")
+   self.assertNotIn("00007",[r[0] for r in new])
+   if version is not None:self.assertTrue(all(json.loads(r[1])["character_version"]==version for r in new))
+   plan=self.db.execute("EXPLAIN QUERY PLAN "+sql,new_args).fetchall()
+   self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
+   self.assertLess(new_ticks,old_ticks/5,(old_ticks,new_ticks))
+   print(f"Recent ordered posts version={version} SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}")
 
 if __name__=="__main__":unittest.main()
