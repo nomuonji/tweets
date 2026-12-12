@@ -57,6 +57,7 @@ export class D1DocumentSnapshot{
     this.id=ref.id;this.exists=Boolean(row);if(row){this.createTime=timestamp(row.created_at);this.updateTime=timestamp(row.updated_at);}
   }
   data(){return this.row?project(decodeDocument(this.row.payload_json,this.ref.path,this.row.revision,p=>this.ref.store.doc(p)),this.selected):undefined;}
+  dataWithoutCredentials(){if(this.ref.parent.path!=="accounts")throw Error("Account configuration only");return this.row?project(decodeDocument(this.row.payload_json,this.ref.path,this.row.revision,p=>this.ref.store.doc(p),false),this.selected):undefined;}
   get(field:unknown){const value=this.data();return value?getField(value,fieldName(field)):undefined;}
 }
 export class D1QuerySnapshot{
