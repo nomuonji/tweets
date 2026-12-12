@@ -1,3 +1,4 @@
+import { reachEvidence, isExact72hReachCohort } from "@/lib/reach-evidence";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
@@ -152,4 +153,31 @@ assert.equal(withBreakout.patterns[0].maxExposureLift, 12);
 assert.equal(withBreakout.patterns[0].medianExposureLift, 1);
 assert.equal(withBreakout.patterns[0].outliersAtLeast3x, 1);
 
+
+const reachPatterns = [
+  {structure:"short",count:4,medianImpressions:957},
+  {structure:"line",count:4,medianImpressions:770},
+  {structure:"contrast",count:9,medianImpressions:422},
+  {structure:"question",count:14,medianImpressions:208},
+];
+const reach = reachEvidence(reachPatterns, true);
+assert.deepEqual(reach.preferred.map(p=>p.structure),["contrast"]);
+assert.deepEqual(reach.deprioritized.map(p=>p.structure),["question"]);
+assert.deepEqual(reach.exploratory.map(p=>p.structure),["short","line"]);
+assert.deepEqual(reachEvidence([reachPatterns[2]], true).preferred,[]);
+assert.deepEqual(reachEvidence([reachPatterns[2],{...reachPatterns[3],medianImpressions:422}], true).deprioritized,[]);
+assert.deepEqual(reachEvidence([{structure:"unknown",count:10,medianImpressions:null},{structure:"zero",count:5,medianImpressions:0}], true).supported,[]);
+const tie = reachEvidence([{structure:"a",count:5,medianImpressions:200},{structure:"b",count:8,medianImpressions:200},{structure:"c",count:7,medianImpressions:20}], true);
+assert.deepEqual(tie.preferred.map(p=>p.structure),["a","b"]);
+assert.deepEqual(tie.deprioritized.map(p=>p.structure),["c"]);
+
+const fixed72 = {measurementWindow:"72h",measurementBasis:"fixed_age_snapshot",cohortAgeHours:{min:72,max:78}};
+assert.equal(isExact72hReachCohort(fixed72),true);
+assert.equal(isExact72hReachCohort({...fixed72,measurementBasis:"mixed_exact_snapshot_and_fetched_at"}),false);
+assert.equal(isExact72hReachCohort({...fixed72,measurementWindow:"48h"}),false);
+assert.equal(isExact72hReachCohort({...fixed72,cohortAgeHours:undefined}),false);
+assert.equal(isExact72hReachCohort({...fixed72,cohortAgeHours:{min:72,max:90}}),false);
+assert.deepEqual(reachEvidence(reachPatterns).preferred,[]);
+assert.equal(reachEvidence(reachPatterns,false).exploratory.length,4);
+assert.deepEqual(reachEvidence(reachPatterns,isExact72hReachCohort({...fixed72,measurementBasis:"fetched_at_age_matched"})).deprioritized,[]);
 console.log("Performance-learning tests passed.");

@@ -1,3 +1,4 @@
+import { reachEvidence, isExact72hReachCohort } from "@/lib/reach-evidence";
 import type {
   DraftDoc,
   ExemplaryPost,
@@ -140,13 +141,9 @@ character sheet and use the source only for an abstract writing technique.
         const medianExposure = measuredPatternAnalysis.accountMedianImpressions ?? 0;
         const medianRate = measuredPatternAnalysis.accountMedianEngagementRate;
         const fmt = (value: number) => `${(value * 100).toFixed(2)}%`;
-        const reliable = measuredPatternAnalysis.patterns
-          .filter((stat) => stat.count >= 3 && typeof stat.medianImpressions === "number" && Number.isFinite(stat.medianImpressions))
-          .sort((a, b) => (b.medianImpressions ?? -1) - (a.medianImpressions ?? -1));
-        const top = reliable.slice(0, 3);
-        const worst = [...reliable].sort(
-          (a, b) => (a.medianImpressions ?? -1) - (b.medianImpressions ?? -1),
-        ).slice(0, 2);
+        const evidence = reachEvidence(measuredPatternAnalysis.patterns, isExact72hReachCohort(measuredPatternAnalysis));
+        const top = evidence.preferred;
+        const worst = evidence.deprioritized;
         const lines = [
           `\n[This Account's Age-Normalized Pattern Performance]`,
           `Measurement window: ${windowLabel}`,
@@ -155,7 +152,7 @@ character sheet and use the source only for an abstract writing technique.
         ];
         if (top.length > 0) {
           lines.push(
-            `Highest-reach patterns (prefer when relevant):\n${top
+            `Highest observed reach patterns (descriptive hypothesis only):\n${top
               .map(
                 (stat) =>
                   `- ${stat.structure}: ${stat.count} posts, median ${metricLabel} ${Math.round(stat.medianImpressions ?? 0)}, median engagement ${fmt(stat.medianEngagementRate)}`,
@@ -165,7 +162,7 @@ character sheet and use the source only for an abstract writing technique.
         }
         if (worst.length > 0) {
           lines.push(
-            `Lowest-reach patterns (do not over-repeat):\n${worst
+            `Lowest observed reach patterns (descriptive hypothesis only):\n${worst
               .map(
                 (stat) =>
                   `- ${stat.structure}: ${stat.count} posts, median ${metricLabel} ${Math.round(stat.medianImpressions ?? 0)}, median engagement ${fmt(stat.medianEngagementRate)}`,
@@ -174,7 +171,7 @@ character sheet and use the source only for an abstract writing technique.
           );
         }
         lines.push(
-          "Treat exposure as the primary reach signal and engagement rate as a separate post-exposure signal. Do not infer causality from these correlations.\n",
+          "Treat exposure as the primary reach signal and engagement rate as a separate post-exposure signal. Only fixed 72–78h cohorts with at least five observations per pattern qualify for comparative labels; approximate or early cohorts remain exploratory. This is not authorization to change strategy. Patterns are descriptive regex buckets; inspect actual texts and do not infer causality. If no clear comparison exists, do not claim winners or losers.\n",
         );
         return lines.join("\n");
       })()
@@ -322,7 +319,7 @@ ${characterSheetSection}${performanceSection}${styleSection}${tipSection}${refer
     ...(promoProduct ? ["Follow the [Promotion Target] section only for the designated item: naturally introduce the product and include its URL, in the account's usual voice."] : []),
     ...(explore && measuredPatternAnalysis
       ? ["Ignore the best-pattern preference for the exploration item and follow [Exploration Mode]: try an under-tested structure with fresh content."]
-      : ["Follow the pattern performance guidance in #2: use proven structures where relevant and avoid overusing underperforming ones."]),
+      : ["Follow the pattern performance guidance in #2: treat comparative labels as hypotheses and respect the existing character and strategy; do not treat them as proven structures."]),
   ];
 
   const itemSchema = `{
