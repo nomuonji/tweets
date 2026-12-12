@@ -16,6 +16,11 @@ class Cutover(unittest.TestCase):
   self.seed("drafts","old",{"status":"scheduled"})
   if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost","test_relay_recent_posts_order_and_cost","test_recent_post_ordered_query_cost"):
    self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z","character_version":i%3+1}),"a"*64,T,T) for i in range(14000)])
+  if self._testMethodName=="test_sparse_attribution_query_cost":
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("posts",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":T,**({"owned_content_item_id":"item-"+str(i%4),"draft_provenance":{"batchId":"batch-"+str(i%3)}} if i%113==0 else {})}),"a"*64,T,T) for i in range(14000)])
+   self.seed("posts","old-owned",{"account_id":"7","owned_content_item_id":"item-old","draft_provenance":{"batchId":"batch-target"}})
+   self.seed("posts","deleted-owned",{"account_id":"7","owned_content_item_id":"item-deleted","draft_provenance":{"batchId":"batch-target"}})
+   self.seed("posts","empty-owned",{"account_id":"7","owned_content_item_id":""})
   self.db.executescript((BASE/"0009_provisional_live_cutover.sql").read_text())
   self.db.execute("INSERT INTO data_cutover VALUES(1,?,(SELECT COUNT(*) FROM document_shadow),'pending')",(T,))
   if self._testMethodName!="test_indexed_guard_cost_and_equivalence":
@@ -234,5 +239,48 @@ class Cutover(unittest.TestCase):
    self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
    self.assertLess(new_ticks,old_ticks/5,(old_ticks,new_ticks))
    print(f"Recent ordered posts version={version} SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}")
+
+ def test_sparse_attribution_query_cost(self):
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts","old-owned",json.dumps({"account_id":"7","created_at":T}),"r",T,T))
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts","new-owned",json.dumps({"account_id":"7","owned_content_item_id":"item-new","draft_provenance":{"batchId":"batch-target"}}),"r",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("posts","deleted-owned","gone",T))
+  base="SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=?"
+  account=" AND (json_type(payload_json,'$.account_id')='text' AND json_extract(payload_json,'$.account_id')=?)"
+  f="json_extract(payload_json,'$.owned_content_item_id')"
+  t="json_type(payload_json,'$.owned_content_item_id')"
+  order=f" AND {t} IS NOT NULL ORDER BY {f} ASC,id ASC LIMIT ? OFFSET ?"
+  old_owned=base+account+f" AND ({t} IS NOT NULL AND NOT ({t}='text' AND {f}=?))"+order
+  new_owned=base+account+f" AND ({t}='text' AND {f}>?)"+order
+  batch=base+" AND (json_type(payload_json,'$.draft_provenance.batchId')='text' AND json_extract(payload_json,'$.draft_provenance.batchId')=?) ORDER BY id ASC LIMIT ? OFFSET ?"
+  def measure(sql,args):
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(sql,args).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  batch_indexed=batch.replace("ORDER BY id ASC","AND (json_type(payload_json,'$.draft_provenance.batchId')='text' AND json_extract(payload_json,'$.draft_provenance.batchId')>=?) AND json_type(payload_json,'$.draft_provenance.batchId') IS NOT NULL ORDER BY json_extract(payload_json,'$.draft_provenance.batchId') ASC,id ASC")
+  cases=[("owned",old_owned,new_owned,("posts","7","",500,0)),("empty",old_owned,new_owned,("posts","99-missing","",500,0)),("batch",batch,batch_indexed,("posts","batch-target",500,0))]
+  old=[measure(q,a) for _,q,_,a in cases]
+  self.db.executescript((BASE/"0014_sparse_post_attribution_indexes.sql").read_text())
+  for (name,_,q,a),(before,old_ticks) in zip(cases,old):
+   if name=="batch":a=a[:2]+(a[1],)+a[2:]
+   after,new_ticks=measure(q,a)
+   self.assertEqual(before,after)
+   self.assertNotIn("old-owned",[r[0] for r in after])
+   self.assertNotIn("deleted-owned",[r[0] for r in after])
+   if name=="batch":self.assertEqual([r[0] for r in after],["new-owned"])
+   if name=="empty":self.assertEqual(after,[])
+   plan=self.db.execute("EXPLAIN QUERY PLAN "+q,a).fetchall()
+   index="idx_shadow_experiment_batch" if name=="batch" else "idx_shadow_owned_post"
+   self.assertTrue(any(index in p[3] for p in plan),plan)
+   self.assertLess(new_ticks,old_ticks/5,(name,old_ticks,new_ticks))
+   print(f"Sparse attribution {name} SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}")
+  # A sparse index must include only eligible attribution entries, not all 14k posts.
+  total=self.db.execute("SELECT count(*) FROM document_shadow WHERE collection_path='posts'").fetchone()[0]
+  owned=self.db.execute("SELECT count(*) FROM document_shadow WHERE collection_path='posts' AND json_type(payload_json,'$.account_id')='text' AND json_type(payload_json,'$.owned_content_item_id')='text'").fetchone()[0]
+  batches=self.db.execute("SELECT count(*) FROM document_shadow WHERE collection_path='posts' AND json_type(payload_json,'$.draft_provenance.batchId')='text'").fetchone()[0]
+  self.assertLess(owned,total/50)
+  self.assertLess(batches,total/50)
+  print(f"Sparse index fixture entries: posts={total}, owned={owned}, batch={batches}")
 
 if __name__=="__main__":unittest.main()
