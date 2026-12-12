@@ -16,6 +16,13 @@ class Cutover(unittest.TestCase):
   self.seed("drafts","old",{"status":"scheduled"})
   if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost","test_relay_recent_posts_order_and_cost","test_recent_post_ordered_query_cost"):
    self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z","character_version":i%3+1}),"a"*64,T,T) for i in range(14000)])
+  if self._testMethodName=="test_snapshot_date_range_cost":
+   from datetime import datetime,timedelta,timezone
+   start=datetime(2025,12,1,tzinfo=timezone.utc)
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("posts",f"{i:05d}",json.dumps({"account_id":str(i%10),"created_at":(start+timedelta(minutes=37*i)).isoformat()}),"a"*64,T,T) for i in range(14000)])
+   self.seed("posts","replaced",{"created_at":"2026-11-24T12:00:00+00:00"})
+   self.seed("posts","removed",{"created_at":"2026-11-24T12:00:00+09:00"})
+   self.seed("posts","wrong-type",{"created_at":123})
   if self._testMethodName=="test_sparse_attribution_query_cost":
    self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("posts",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":T,**({"owned_content_item_id":"item-"+str(i%4),"draft_provenance":{"batchId":"batch-"+str(i%3)}} if i%113==0 else {})}),"a"*64,T,T) for i in range(14000)])
    self.seed("posts","old-owned",{"account_id":"7","owned_content_item_id":"item-old","draft_provenance":{"batchId":"batch-target"}})
@@ -288,5 +295,33 @@ class Cutover(unittest.TestCase):
   self.assertLess(owned,total/50)
   self.assertLess(batches,total/50)
   print(f"Sparse index fixture entries: posts={total}, owned={owned}, batch={batches}")
+
+
+ def test_snapshot_date_range_cost(self):
+  self.db.executescript((BASE/"0012_account_created_query_index.sql").read_text())
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts","replaced",json.dumps({"created_at":"2026-12-31T00:00:00Z"}),"r",T,T))
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts","new",json.dumps({"created_at":"2026-11-24T12:00:00Z"}),"r",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("posts","removed","gone",T))
+  q="SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND (json_type(payload_json,'$.created_at')='text' AND json_extract(payload_json,'$.created_at')>=?) AND (json_type(payload_json,'$.created_at')='text' AND json_extract(payload_json,'$.created_at')<?) AND json_type(payload_json,'$.created_at') IS NOT NULL ORDER BY json_extract(payload_json,'$.created_at') ASC,id ASC LIMIT ? OFFSET ?"
+  args=("posts","2026-11-24T00:00:00.000Z","2026-11-25T10:00:00.000Z",200,0)
+  def measure():
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(q,args).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  before,old_ticks=measure()
+  self.db.executescript((BASE/"0015_shadow_post_created_range_index.sql").read_text())
+  after,new_ticks=measure()
+  self.assertEqual(before,after)
+  ids=[r[0] for r in after]
+  self.assertIn("new",ids)
+  self.assertNotIn("replaced",ids)
+  self.assertNotIn("removed",ids)
+  self.assertNotIn("wrong-type",ids)
+  plan=self.db.execute("EXPLAIN QUERY PLAN "+q,args).fetchall()
+  self.assertTrue(any("idx_shadow_post_created_text" in p[3] for p in plan),plan)
+  self.assertLess(new_ticks,old_ticks/5,(old_ticks,new_ticks))
+  print(f"Snapshot date range SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}, results={len(after)}")
 
 if __name__=="__main__":unittest.main()
