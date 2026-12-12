@@ -6,11 +6,11 @@ function safeUrl(raw: string): URL | null {
   } catch { return null; }
 }
 const samePairs = (a: URLSearchParams,b: URLSearchParams) =>
-  JSON.stringify([...a.entries()].sort()) === JSON.stringify([...b.entries()].sort());
+  JSON.stringify(Array.from(a.entries()).sort()) === JSON.stringify(Array.from(b.entries()).sort());
 export function findOwnedContentUrl(copy: string, canonical: string): string | null {
   const target = safeUrl(canonical);
   if (!target) return null;
-  for (const match of copy.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+  for (const match of Array.from(copy.matchAll(/https?:\/\/[^\s<>"']+/g))) {
     const raw=match[0];
     const url=safeUrl(raw);
     if (!url || url.origin !== target.origin || url.pathname !== target.pathname || url.hash !== target.hash) continue;
