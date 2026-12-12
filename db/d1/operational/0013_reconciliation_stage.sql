@@ -38,3 +38,9 @@ BEGIN
  INSERT OR IGNORE INTO reconciliation_tasks(kind,path)
  SELECT 'collection',collection_path FROM document_shadow GROUP BY collection_path;
 END;
+
+-- An overlapping/reordered source page must not hide a changed source row.
+CREATE TRIGGER IF NOT EXISTS reconciliation_source_conflict BEFORE INSERT ON reconciliation_source
+WHEN EXISTS(SELECT 1 FROM reconciliation_source r WHERE r.collection_path=NEW.collection_path AND r.id=NEW.id
+ AND (r.source_revision IS NOT NEW.source_revision OR r.source_created IS NOT NEW.source_created OR r.source_sha256 IS NOT NEW.source_sha256))
+BEGIN SELECT RAISE(ABORT,'reconciliation_source_changed'); END;
