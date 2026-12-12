@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
-import { verifyGitHubToken, validClaims } from "../workers/d1-operational-shadow/worker.mjs";
+import { verifyGitHubToken, validClaims, verifiedDataBudgetRole } from "../workers/d1-operational-shadow/worker.mjs";
 import worker from "../workers/d1-operational-shadow/worker.mjs";
 if(!globalThis.crypto) globalThis.crypto=webcrypto;
 const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
@@ -52,3 +52,12 @@ assert.equal(await verifyGitHubToken(await sign(schedulerClaims),async()=>[jwk],
 assert.equal(await verifyGitHubToken(await sign({...schedulerClaims,event_name:"pull_request"}),async()=>[jwk],now,"scheduler"),false);
 assert.equal(await verifyGitHubToken(await sign({...schedulerClaims,repository_id:"999"}),async()=>[jwk],now,"scheduler"),false);
 console.log("Scheduler recovery guard, unchanged cadence, and OIDC boundary verified.");
+
+const relayClaims={...claims,workflow_ref:"nomuonji/tweets/.github/workflows/buzz-harness-relay.yml@refs/heads/main",event_name:"schedule"};
+assert.equal(await verifyGitHubToken(await sign(relayClaims),async()=>[jwk],now,"data"),true);
+assert.equal(verifiedDataBudgetRole(relayClaims),"relay");
+const researchClaims={...relayClaims,workflow_ref:"nomuonji/tweets/.github/workflows/external-discovery.yml@refs/heads/main"};
+assert.equal(await verifyGitHubToken(await sign(researchClaims),async()=>[jwk],now,"data"),true);
+assert.equal(verifiedDataBudgetRole(researchClaims),"data");
+assert.equal(await verifyGitHubToken(await sign({...relayClaims,event_name:"pull_request"}),async()=>[jwk],now,"data"),false);
+assert.equal(await verifyGitHubToken(await sign({...relayClaims,repository_id:"999"}),async()=>[jwk],now,"data"),false);
