@@ -45,7 +45,7 @@ export async function createTacticalStudy(strategyIdValue:string,id:string,expec
     if(!account.exists||getCharacterVersion(account.data() as Parameters<typeof getCharacterVersion>[0])!==strategy.baseline_character_version)throw Error("Character version changed; refresh baseline");
     let observations:TacticalStudyRecord["observations"]=[];
     if(parsed.mode==="retrospective"){
-      const posts=await tx.get(adminDb.collection("posts").where("account_id","==",strategy.account_id).orderBy("created_at","desc").limit(50));
+      const posts=await tx.get(adminDb.collection("posts").where("account_id","==",strategy.account_id).where("created_at",">=","1970-01-01T00:00:00Z").orderBy("created_at","desc").limit(50));
       observations=bindTacticalObservations(posts.docs.map(d=>({...d.data(),id:d.id}) as TacticalPost),strategy.account_id,strategy.baseline_character_version,parsed.labels);
     }
     const record:TacticalStudyRecord={...parsed,id,strategy_id:strategyIdValue,strategy_revision:strategy.revision,account_id:strategy.account_id,character_version:strategy.baseline_character_version,created_at:new Date().toISOString(),source_scope:parsed.mode==="retrospective"?"All eligible posts among latest 50 at capture; exact 72–<78h, explicit current character version; chronological halves":"Offline comparison plan; no market observation",observations};

@@ -62,18 +62,9 @@ async function main() {
   const source = await collectEvidence(new Set(eligible.map(x => x.account.id)), Date.parse(startedAt));
 
   const current = await Promise.all(eligible.map(async item => {
-    // A bare .limit() without ordering picks *arbitrary* Firestore documents;
-    // that previously ranked July posts ahead of the account's November posts.
-    // Prefer the indexed newest-first query, falling back to a COMPLETE account
-    // scan (never a bounded, unordered sample) only when index is missing.
-    const query = adminDb.collection("posts").where("account_id", "==", item.account.id);
-    let snapshots;
-    try {
-      snapshots = await query.orderBy("created_at", "desc").limit(12).get();
-    } catch (error) {
-      if (!String((error as Error).message ?? error).includes("requires an index")) throw error;
-      snapshots = await query.get();
-    }
+    // Keep the existing account/date index eligible; fail closed on read failure.
+    const snapshots = await adminDb.collection("posts").where("account_id", "==", item.account.id)
+      .where("created_at", ">=", "1970-01-01T00:00:00Z").orderBy("created_at", "desc").limit(12).get();
     const recentPosts = snapshots.docs
       .map(doc => ({
         text: String(doc.get("text") ?? "").slice(0, 500),

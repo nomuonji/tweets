@@ -106,20 +106,12 @@ export async function fetchTopPosts(accountId: string, limit: number): Promise<P
 }
 
 export async function fetchRecentPosts(accountId: string, limit: number): Promise<PostDoc[]> {
-    try {
-        const snapshot = await adminDb.collection("posts").where("account_id", "==", accountId).orderBy("created_at", "desc").limit(limit).get();
-        return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as PostDoc));
-    } catch (error) {
-        const message = (error as Error).message ?? "";
-        if (!message.includes("requires an index")) throw error;
-        const fallbackSnapshot = await adminDb
-          .collection("posts")
-          .where("account_id", "==", accountId)
-          .limit(Math.max(limit * 3, 20))
-          .get();
-        const posts = fallbackSnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as PostDoc));
-        return posts.sort((a, b) => DateTime.fromISO(b.created_at).toMillis() - DateTime.fromISO(a.created_at).toMillis()).slice(0, limit);
-    }
+    // Posts use ISO UTC strings. Explicitly constrain the scalar type/range
+    // so the existing account/date index applies to both live view branches.
+    // Never fall back to a misleading ID-ordered sample on a D1 failure.
+    const snapshot = await adminDb.collection("posts").where("account_id", "==", accountId)
+      .where("created_at", ">=", "1970-01-01T00:00:00Z").orderBy("created_at", "desc").limit(limit).get();
+    return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as PostDoc));
 }
 
 // --- External discovery ---

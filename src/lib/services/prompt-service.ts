@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import type { AccountDoc, DraftDoc, ExemplaryPost, PostDoc, Tip, Platform } from "@/lib/types";
-import { getExternalPostsForAccount, getPatternStats } from "./firestore.server";
+import { getExternalPostsForAccount, getPatternStats, fetchRecentPosts } from "./firestore.server";
 import { engagementRate } from "@/lib/pattern";
 import { pickPromoProduct } from "./product-service";
 import {
@@ -17,28 +17,12 @@ async function fetchTopPosts(
   measurementWindow: "24h" | "72h",
 ) {
   const candidateLimit = Math.max(limit * 20, 60);
-  let snapshot: FirebaseFirestore.QuerySnapshot;
-  try {
-    let query = adminDb
-      .collection("posts")
-      .where("account_id", "==", accountId) as FirebaseFirestore.Query;
-    if (characterVersion > 1) {
-      query = query.where("character_version", "==", characterVersion);
-    }
-    snapshot = await query.orderBy("created_at", "desc").limit(candidateLimit).get();
-  } catch (error) {
-    // Missing composite indexes must never turn prompt generation into an
-    // unbounded account-wide scan. A bounded sample is less precise but safe.
-    console.warn(
-      `[Prompt] Recent-post query failed for ${accountId}; using a bounded sample.`,
-      error,
-    );
-    snapshot = await adminDb
-      .collection("posts")
-      .where("account_id", "==", accountId)
-      .limit(candidateLimit * 2)
-      .get();
+  let query = adminDb.collection("posts").where("account_id", "==", accountId) as FirebaseFirestore.Query;
+  if (characterVersion > 1) {
+    query = query.where("character_version", "==", characterVersion);
   }
+  const snapshot = await query.where("created_at", ">=", "1970-01-01T00:00:00Z")
+    .orderBy("created_at", "desc").limit(candidateLimit).get();
 
   return snapshot.docs
     .map((doc) => ({ ...doc.data(), id: doc.id }) as PostDoc)
@@ -71,23 +55,6 @@ async function fetchReferencePosts(accountId: string, limit: number): Promise<Ti
     [tips[i], tips[j]] = [tips[j], tips[i]];
   }
   return tips.slice(0, limit);
-}
-
-async function fetchRecentPosts(accountId: string, limit: number): Promise<PostDoc[]> {
-  try {
-    const snapshot = await adminDb.collection("posts").where("account_id", "==", accountId).orderBy("created_at", "desc").limit(limit).get();
-    return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as PostDoc));
-  } catch (error) {
-    const message = (error as Error).message ?? "";
-    if (!message.includes("requires an index")) throw error;
-    const fallbackSnapshot = await adminDb
-      .collection("posts")
-      .where("account_id", "==", accountId)
-      .limit(Math.max(limit * 2, 20))
-      .get();
-    const posts = fallbackSnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as PostDoc));
-    return posts.sort((a, b) => DateTime.fromISO(b.created_at).toMillis() - DateTime.fromISO(a.created_at).toMillis()).slice(0, limit);
-  }
 }
 
 async function fetchExistingDrafts(accountId: string, limit: number): Promise<DraftDoc[]> {
