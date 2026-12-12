@@ -2,6 +2,8 @@ name: D1 Operational Validation
 on:
   pull_request:
     paths:
+      - ".github/workflows/scheduler.yml"
+      - "scripts/test-d1-shadow-oidc.mjs"
       - "db/d1/operational/**"
       - "workers/d1-operational-shadow/**"
       - "scripts/d1-document-migration.ts"
@@ -25,6 +27,8 @@ on:
   push:
     branches: [main]
     paths:
+      - ".github/workflows/scheduler.yml"
+      - "scripts/test-d1-shadow-oidc.mjs"
       - "db/d1/operational/**"
       - "workers/d1-operational-shadow/**"
       - "scripts/d1-operational-shadow.ts"
