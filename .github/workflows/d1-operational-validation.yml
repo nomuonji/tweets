@@ -7,6 +7,10 @@ on:
       - "scripts/d1-document-migration.ts"
       - "scripts/test-d1-migration-budget.mjs"
       - "scripts/test-d1-read-budget.mjs"
+      - "scripts/d1-reconcile-after-cutover.ts"
+      - "scripts/test-d1-reconciliation.py"
+      - "scripts/test-d1-reconciliation-codec.ts"
+      - "src/lib/d1/**"
       - ".github/workflows/d1-operational-validation.yml"
   push:
     branches: [main]
@@ -21,6 +25,10 @@ on:
       - "scripts/d1-document-migration.ts"
       - "scripts/test-d1-migration-budget.mjs"
       - "scripts/test-d1-read-budget.mjs"
+      - "scripts/d1-reconcile-after-cutover.ts"
+      - "scripts/test-d1-reconciliation.py"
+      - "scripts/test-d1-reconciliation-codec.ts"
+      - "src/lib/d1/**"
       - "scripts/test-d1-publisher-runtime.ts"
       - "scripts/d1-publisher-run.ts"
       - "src/lib/services/d1-*.ts"
@@ -52,6 +60,7 @@ jobs:
           node scripts/test-d1-document-query.mjs
           node scripts/test-d1-migration-budget.mjs
           node scripts/test-d1-read-budget.mjs
+          python3 scripts/test-d1-reconciliation.py
       - name: OIDC signature and claim regression
         run: node scripts/test-d1-shadow-oidc.mjs
       - uses: actions/setup-node@v4
@@ -62,6 +71,8 @@ jobs:
       - run: npx tsc --noEmit
       - name: D1 document adapter contract
         run: npx tsx scripts/test-d1-document-adapter.ts
+      - name: Reconciliation codec contract
+        run: npx tsx scripts/test-d1-reconciliation-codec.ts
       - name: D1-only publisher runtime and lost-response regression
         run: npx tsx scripts/test-d1-publisher-runtime.ts
   live-read-only:
