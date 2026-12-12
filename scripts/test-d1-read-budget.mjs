@@ -26,10 +26,10 @@ const reservations=await Promise.all(Array.from({length:10},()=>reserveReadBudge
 assert.equal(reservations.filter(Boolean).length,GENERAL_LIMIT/RESERVE_ROWS);
 assert.equal(days.get("2026-12-11"),GENERAL_LIMIT);
 await settleReadBudget(db,reservations[0],{rowsRead:10});
-assert.equal(days.get("2026-12-11"),DAILY_LIMIT-RESERVE_ROWS+200);
+assert.equal(days.get("2026-12-11"),GENERAL_LIMIT-RESERVE_ROWS+200);
 assert.equal(await reserveReadBudget(db,now),null);
 await settleReadBudget(db,reservations[1],{rowsRead:null});
-assert.equal(days.get("2026-12-11"),DAILY_LIMIT-RESERVE_ROWS+200);
+assert.equal(days.get("2026-12-11"),GENERAL_LIMIT-RESERVE_ROWS+200);
 assert(await reserveReadBudget(db,new Date("2026-12-12T00:00:00Z")));
 assert.deepEqual(batchUsage([{meta:{rows_read:2,rows_written:0}},{meta:{rows_read:3,rows_written:1}}]),{rowsRead:5,rowsWritten:1});
 assert.equal(batchUsage([{meta:{rows_read:2}},{}]).rowsRead,null);
