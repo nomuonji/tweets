@@ -5,6 +5,7 @@ import { isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { adminDb } from "@/lib/firebase/admin";
 import { computePatternAnalysis } from "@/lib/pattern";
 import { selectAgeMatchedCohort } from "@/lib/performance-cohorts";
+import { hasValidPerformanceSnapshotTime } from "@/lib/performance-snapshots";
 import { getAccounts } from "@/lib/services/firestore.server";
 import type { PostDoc } from "@/lib/types";
 
@@ -69,9 +70,7 @@ async function main() {
         if (!belongsToCharacterVersion(post, characterVersion)) return false;
         const snapshot = post.performance_snapshots?.["72h"];
         return Boolean(
-          snapshot &&
-          snapshot.age_hours >= 72 &&
-          snapshot.age_hours < 78 &&
+          hasValidPerformanceSnapshotTime(post.created_at, snapshot, "72h") &&
           typeof snapshot.metrics.impressions === "number" &&
           Number.isFinite(snapshot.metrics.impressions) &&
           snapshot.metrics.impressions > 0,
