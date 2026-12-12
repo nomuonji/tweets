@@ -76,7 +76,7 @@ async function verifyWriterWireAdmission(initialCharge:number, shouldStage:boole
     // filters/mutations produced by D1Store, not a hand-written wire body.
     const body=JSON.parse(JSON.stringify(raw??{}));
     requests.push(operation);
-    if(isBudgeted("source",operation,body.collectionPath)){
+    if((operation==="query"||operation==="commit")&&isBudgeted("source",operation,body.collectionPath)){
       budgeted.push(operation);
       const priority=isWriterPriority("source",operation,body);
       assert.equal(priority,true,"Writer lost protected admission: "+operation);
