@@ -1,3 +1,4 @@
+import {reconciliationEndpoint} from "./reconciliation.mjs";
 // Scoped migration workload only. No arbitrary SQL, no publication, no secret readback.
 const response=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"}});
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
@@ -17,6 +18,7 @@ async function body(req){
 }
 export async function documentMigrationEndpoint(req,db,role){
   const path=new URL(req.url).pathname;
+  if(path.startsWith("/v1/publisher/migration/reconcile/"))return reconciliationEndpoint(req,db,role);
   if(path==="/v1/publisher/migration/status"&&req.method==="GET"&&["source","validation","migration"].includes(role)){
     const r=await db.batch([
       db.prepare("SELECT collection_path,COUNT(*) AS count,SUM(length(payload_json)) AS bytes FROM document_shadow GROUP BY collection_path ORDER BY collection_path"),
