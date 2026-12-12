@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {findOwnedContentUrl,makeOwnedCampaignUrl} from "../src/lib/owned-content-attribution";
+const base="https://bloom.antonbase.com/blog/example?lang=ja#table";
+const tracked=makeOwnedCampaignUrl(base,"threads","threads_uwaki_neko_xx","kanna-261212.a01");
+const u=new URL(tracked);
+assert.equal(u.searchParams.get("lang"),"ja");
+assert.equal(u.hash,"#table");
+assert.equal(u.searchParams.get("utm_source"),"threads");
+assert.equal(u.searchParams.get("utm_medium"),"social");
+assert.equal(u.searchParams.get("utm_content"),"kanna-261212.a01");
+assert.equal(findOwnedContentUrl("投稿\n"+tracked,base),tracked);
+assert.equal(findOwnedContentUrl(base,base),base);
+for(const bad of [tracked.replace("lang=ja","lang=en"),tracked.replace("#table","#other"),tracked.replace("/example","/example-other"),tracked.replace("bloom.antonbase.com","bloom.antonbase.com.evil.test"),tracked.replace("https://","https://user@"),tracked.replace("#table","&utm_source=x#table"),tracked.replace("#table","&redirect=evil#table")]) assert.equal(findOwnedContentUrl(bad,base),null,bad);
+assert.equal(findOwnedContentUrl("http://example.com/a","http://example.com/a"),"http://example.com/a");
+assert.throws(()=>makeOwnedCampaignUrl("http://example.com/a","threads","acct","candidate"));
+assert.throws(()=>makeOwnedCampaignUrl(tracked,"threads","acct","candidate"));
+assert.throws(()=>makeOwnedCampaignUrl(base,"threads","acct","candidate with spaces"));
+console.log("Owned-content attribution regression checks passed");

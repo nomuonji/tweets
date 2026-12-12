@@ -489,6 +489,11 @@ export async function getOwnedContentDistributionWork(
       unusedCandidateCount: candidates.filter((item) => item.previousPostCount === 0).length,
     },
     performanceScope: { linkedPostsRead: postsSnapshot?.docs.length ?? 0, limit: 500, potentiallyTruncated: (postsSnapshot?.docs.length ?? 0) >= 500, note: "Bounded linked-post sample; unlinked historical posts are not counted." },
+    attributionContract: {
+      canonicalUrl: "Keep the registered destination unchanged; no URL rewriting after approval.",
+      campaign: { utm_source: account.platform, utm_medium: "social", utm_campaign: "owned_" + accountId, utm_content: "<unique reviewed runId.candidateId>" },
+      requirement: "Before editorial approval, append UTM values to the exact destination, preserve existing query and fragment, and keep the unique token in research receipts. GA4 receipt is a separate measurement, not a platform link click.",
+    },
     sourceAbstraction: {
       supportedSourceTypes: ["website", "note", "newsletter", "other"] as OwnedContentSourceType[],
       providerExamples: ["sites_operator", "note", "manual"],
