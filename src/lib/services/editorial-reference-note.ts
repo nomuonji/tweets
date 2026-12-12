@@ -10,12 +10,13 @@ const accountIdSchema=z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/);
 const str=(n:number)=>z.string().trim().min(1).max(n);
 const refSource=z.object({postId:str(200),receiptId:str(200)}).strict();
 const primarySource=z.object({url:z.string().url().max(1500).refine(v=>v.startsWith("https://")),checkedAt:str(50),verifiedFacts:str(1500),limits:str(1000)}).strict();
-export const editorialNoteSchema=z.object({
+export const editorialNoteShape=z.object({
  accountId:accountIdSchema,characterVersion:z.number().int().positive(),workFingerprint:z.string().regex(/^[a-f0-9]{64}$/),
  sourceRefs:z.array(refSource).max(2).default([]),primarySources:z.array(primarySource).max(2).default([]),
  observation:str(1500),angle:str(1000),readerHypothesis:str(1000),limits:str(1500),
  consumerModelRefs:z.array(str(150)).max(5).default([]),consumerModelNonuseReason:z.string().trim().max(500).default("")
-}).strict().refine(x=>x.sourceRefs.length+x.primarySources.length>0&&x.sourceRefs.length+x.primarySources.length<=2,"Provide 1–2 source references").refine(x=>x.consumerModelRefs.length>0||!!x.consumerModelNonuseReason,"Consumer model or nonuse reason required");
+}).strict();
+export const editorialNoteSchema=editorialNoteShape.refine(x=>x.sourceRefs.length+x.primarySources.length>0&&x.sourceRefs.length+x.primarySources.length<=2,"Provide 1–2 source references").refine(x=>x.consumerModelRefs.length>0||!!x.consumerModelNonuseReason,"Consumer model or nonuse reason required");
 const digest=(x:unknown)=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const norm=(x:unknown)=>String(x??"").normalize("NFKC").replace(/\s+/g,"").trim().toLowerCase();
 const active=(n:any,version:number,now:number)=>n?.characterVersion===version&&n?.status==="reference_only"&&Date.parse(n.expiresAt)>now;
