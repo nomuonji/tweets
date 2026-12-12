@@ -13,6 +13,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import type { PostDoc } from "@/lib/types";
+import { hasValidPerformanceSnapshotTime } from "@/lib/performance-snapshots";
 import { computePatternAnalysis } from "@/lib/pattern";
 import {
   isDiscoveryEnabled,
@@ -128,7 +129,7 @@ async function main() {
       const evaluatedPosts = posts.flatMap((post) => {
         const snapshot = post.performance_snapshots?.[measurementWindow];
         if (
-          !snapshot ||
+          !hasValidPerformanceSnapshotTime(post.created_at, snapshot, measurementWindow) ||
           snapshot.metrics.impressions === null ||
           snapshot.metrics.impressions === undefined ||
           !Number.isFinite(snapshot.metrics.impressions) ||

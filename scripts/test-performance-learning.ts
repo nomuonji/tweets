@@ -4,7 +4,7 @@ import "./test-owned-content-clicks";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
-import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime } from "@/lib/performance-snapshots";
 import type { PostMetrics } from "@/lib/types";
 
 const activeWithDiscoveryOff = {
@@ -120,6 +120,19 @@ assert.equal(isPerformanceSnapshotDue("2026-12-09T21:00:00+09:00", clock, "72h")
 const justInTime = "2026-12-11T06:00:01Z";
 assert.ok(buildPerformanceSnapshotUpdate(justInTime, metrics, "views", clock)["24h"]);
 assert.equal(buildPerformanceSnapshotUpdate(justInTime, metrics, "views", new Date(clock.getTime()+2000))["24h"], undefined);
+
+// All fixed-age analysis paths share the actual observation-time check.
+for (const window of ["24h", "72h"] as const) {
+  const start = window === "24h" ? 24 : 72;
+  const created = createdAtForAge(start);
+  const exact = buildPerformanceSnapshotUpdate(created, metrics, "views", now)[window]!;
+  assert.equal(hasValidPerformanceSnapshotTime(created, exact, window), true);
+  assert.equal(hasValidPerformanceSnapshotTime(created, undefined, window), false);
+  assert.equal(hasValidPerformanceSnapshotTime(created, {...exact, captured_at: "invalid"}, window), false);
+  assert.equal(hasValidPerformanceSnapshotTime(created, {...exact, captured_at: new Date(now.getTime()-1).toISOString()}, window), false);
+  assert.equal(hasValidPerformanceSnapshotTime(created, {...exact, captured_at: new Date(now.getTime()+6*3_600_000).toISOString()}, window), false);
+  assert.equal(hasValidPerformanceSnapshotTime(created, {...exact, age_hours: start+6, captured_at: new Date(now.getTime()+6*3_600_000-1).toISOString()}, window), true);
+}
 
 const makePost = (
   text: string,

@@ -100,4 +100,34 @@ const cohort4 = selectAgeMatchedCohort(
 );
 assert.equal(cohort4?.posts.length, 4);
 
+
+// A mislabeled late snapshot cannot pass as fixed-age evidence. A separately
+// timestamped broad legacy fetch remains available as a labeled fallback.
+const late = snapshotPost("late");
+late.performance_snapshots!["72h"]!.captured_at = "2026-10-04T06:00:00.000Z";
+late.performance_snapshots!["72h"]!.age_hours = 77.99;
+const fallback = selectAgeMatchedCohort([late], 3);
+assert.equal(fallback?.measurementBasis, "fetched_at_age_matched");
+assert.equal(fallback?.posts[0].ageHours, 80);
+assert.equal(fallback?.posts[0].metrics.impressions, 10);
+
+const early = snapshotPost("early");
+early.performance_snapshots!["72h"]!.captured_at = "2026-10-03T23:59:59.999Z";
+early.fetched_at = "";
+assert.equal(selectAgeMatchedCohort([early], 3), null);
+const invalid = snapshotPost("invalid-timestamp");
+invalid.performance_snapshots!["72h"]!.captured_at = "not-a-date";
+invalid.fetched_at = "";
+assert.equal(selectAgeMatchedCohort([invalid], 3), null);
+
+// 77h 59m 59.999s legitimately rounds to age_hours=78.00, but its
+// observation time is still within the capture window.
+const rounded = snapshotPost("rounded");
+rounded.performance_snapshots!["72h"]!.captured_at = "2026-10-04T05:59:59.999Z";
+rounded.performance_snapshots!["72h"]!.age_hours = 78;
+const accepted = selectAgeMatchedCohort([rounded], 3);
+assert.equal(accepted?.measurementBasis, "fixed_age_snapshot");
+assert.ok(accepted!.posts[0].ageHours < 78);
+assert.equal(accepted?.posts[0].metrics.impressions, 120);
+
 console.log("Legacy performance cohort tests passed.");

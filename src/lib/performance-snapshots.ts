@@ -39,6 +39,15 @@ export function isPerformanceSnapshotDue(createdAt: string, now: Date, window: P
   return Number.isFinite(age) && age >= WINDOWS[window].start && age < WINDOWS[window].end;
 }
 
+/** Fixed-age evidence must have a real observation time inside the capture window. */
+export function hasValidPerformanceSnapshotTime(
+  createdAt: string,
+  snapshot: PostPerformanceSnapshot | undefined,
+  window: PerformanceWindow,
+): snapshot is PostPerformanceSnapshot {
+  return Boolean(snapshot && isPerformanceSnapshotDue(createdAt, new Date(snapshot.captured_at), window));
+}
+
 export function buildPerformanceSnapshotUpdate(
   createdAt: string,
   metrics: PostMetrics,
