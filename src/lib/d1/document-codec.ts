@@ -42,9 +42,15 @@ export function decodeValue(v:unknown,reference:(p:string)=>unknown):unknown{
   }
   return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,decodeValue(x,reference)]));
 }
-export function decodeDocument(payload:string,path:string,revision:string,reference:(p:string)=>unknown):DocData{
+export function decodeDocument(payload:string,path:string,revision:string,reference:(p:string)=>unknown,includeCredentials=true):DocData{
   const value=decodeValue(JSON.parse(payload),reference);
   if(!isRecord(value))throw Error("Invalid document payload");
+  const account=path.startsWith("accounts/")&&path.split("/").length===2;
+  if(account&&!includeCredentials){
+    // A configuration-only caller must never decrypt or return credentials.
+    for(const k of ["token_meta","credentials","__d1_account_credentials","__d1_publisher_box","__d1_envelope_revision","__d1_credential_updated_ms","__d1_credential_expires_ms"])delete value[k];
+    return value;
+  }
   const envelope=value.__d1_account_credentials;
   if(path.startsWith("accounts/")&&path.split("/").length===2&&isRecord(envelope)){
     const secret=process.env.FIREBASE_SERVICE_ACCOUNT;
