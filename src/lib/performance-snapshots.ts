@@ -18,6 +18,27 @@ const WINDOWS: Record<PerformanceWindow, { start: number; end: number }> = {
   "72h": { start: 72, end: 78 },
 };
 
+// Legacy imports can retain ISO timestamps with numeric timezone offsets,
+// while native D1 receipts use UTC. A lexical date query is only a candidate
+// selection, never the age test. Cover RFC 3339 offsets (±14h) plus a second
+// for equivalent strings with different fractional-second precision.
+export function performanceSnapshotCandidateBounds(now: Date, window: PerformanceWindow) {
+  const { start, end } = WINDOWS[window];
+  const pad = 14 * 60 * 60 * 1000 + 1000;
+  const hour = 60 * 60 * 1000;
+  const ms = now.getTime();
+  if (!Number.isFinite(ms)) throw Error("Invalid snapshot query time");
+  return {
+    from: new Date(ms - end * hour - pad).toISOString(),
+    until: new Date(ms - start * hour + pad).toISOString(),
+  };
+}
+
+export function isPerformanceSnapshotDue(createdAt: string, now: Date, window: PerformanceWindow): boolean {
+  const age = (now.getTime() - Date.parse(createdAt)) / (60 * 60 * 1000);
+  return Number.isFinite(age) && age >= WINDOWS[window].start && age < WINDOWS[window].end;
+}
+
 export function buildPerformanceSnapshotUpdate(
   createdAt: string,
   metrics: PostMetrics,
@@ -32,10 +53,8 @@ export function buildPerformanceSnapshotUpdate(
   if (ageHours < 0) return {};
 
   const update: PerformanceSnapshotUpdate = {};
-  for (const [window, bounds] of Object.entries(WINDOWS) as Array<
-    [PerformanceWindow, { start: number; end: number }]
-  >) {
-    if (ageHours < bounds.start || ageHours >= bounds.end) continue;
+  for (const window of Object.keys(WINDOWS) as PerformanceWindow[]) {
+    if (!isPerformanceSnapshotDue(createdAt, now, window)) continue;
     update[window] = {
       captured_at: now.toISOString(),
       age_hours: Number(ageHours.toFixed(2)),
