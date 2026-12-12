@@ -412,7 +412,7 @@ export async function getOwnedContentDistributionWork(
   );
   const postsSnapshot = allItems.length ? await adminDb.collection("posts")
     .where("account_id", "==", accountId)
-    .where("owned_content_item_id", "!=", "")
+    .where("owned_content_item_id", ">", "")
     .limit(500).get() : null;
   const performanceByItem = new Map<string, {
     postCount: number;
