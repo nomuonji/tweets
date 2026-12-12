@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,DAILY_LIMIT,RESERVE_ROWS,readBudgetStatus} from "../workers/d1-operational-shadow/read-budget.mjs";
+import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,DAILY_LIMIT,GENERAL_LIMIT,RESERVE_ROWS,readBudgetStatus} from "../workers/d1-operational-shadow/read-budget.mjs";
 import {dataEndpoint} from "../workers/d1-operational-shadow/data-store.mjs";
+import {isWriterPriority} from "../workers/d1-operational-shadow/writer-budget-priority.mjs";
+import {webcrypto} from "node:crypto";
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const days=new Map();let queryCalls=0;
 const db={prepare(sql){return {bind(...p){return {async run(){
   if(sql.startsWith("INSERT INTO data_read_budget")){
@@ -14,14 +17,14 @@ const db={prepare(sql){return {bind(...p){return {async run(){
     days.set(day,old+delta);return {meta:{changes:1}};
   }
   throw Error("unexpected SQL");
-},async first(){if(sql.startsWith("SELECT charged_rows"))return days.has(p[0])?{charged_rows:days.get(p[0]),admitted_requests:1}:null;return {mode:"active",epoch:2};}};}};},async batch(){
+},async first(){if(sql.startsWith("SELECT charged_rows"))return days.has(p[0])?{charged_rows:days.get(p[0]),admitted_requests:1}:null;if(sql.startsWith("SELECT digest FROM data_commit_receipts"))return null;return {mode:"active",epoch:2};}};}};},async batch(){
   queryCalls++;
   return [{results:[{generation:0}],meta:{rows_read:1,rows_written:0}},{results:[],meta:{rows_read:19,rows_written:0}}];
 }};
 const now=new Date("2026-12-11T23:59:59Z");
 const reservations=await Promise.all(Array.from({length:10},()=>reserveReadBudget(db,now)));
-assert.equal(reservations.filter(Boolean).length,DAILY_LIMIT/RESERVE_ROWS);
-assert.equal(days.get("2026-12-11"),DAILY_LIMIT);
+assert.equal(reservations.filter(Boolean).length,GENERAL_LIMIT/RESERVE_ROWS);
+assert.equal(days.get("2026-12-11"),GENERAL_LIMIT);
 await settleReadBudget(db,reservations[0],{rowsRead:10});
 assert.equal(days.get("2026-12-11"),DAILY_LIMIT-RESERVE_ROWS+200);
 assert.equal(await reserveReadBudget(db,now),null);
@@ -65,3 +68,48 @@ assert.equal(partial.remainingRows,RESERVE_ROWS-1);
 assert.equal(partial.canAdmit,false);
 assert.equal((await dataEndpoint(new Request("https://example.invalid/v1/publisher/data/budget-status"),db,"unknown")).status,403);
 console.log("D1 quota status: no mutation, next UTC day, partial reservation headroom, auth.");
+
+const priorityDay=new Date("2027-01-05T12:00:00Z");
+const low=await Promise.all(Array.from({length:8},()=>reserveReadBudget(db,priorityDay,false)));
+assert.equal(low.filter(Boolean).length,5);
+const protectedState=await readBudgetStatus(db,priorityDay);
+assert.equal(protectedState.canAdmit,false);
+assert.equal(protectedState.writerCanAdmit,true);
+assert.equal(protectedState.generalRemainingRows,0);
+assert.equal(protectedState.remainingRows,150000);
+const high=await Promise.all(Array.from({length:6},()=>reserveReadBudget(db,priorityDay,true)));
+assert.equal(high.filter(Boolean).length,3);
+assert.equal((await readBudgetStatus(db,priorityDay)).writerCanAdmit,false);
+assert.equal(days.get("2027-01-05"),DAILY_LIMIT);
+
+const packetId="lw-20261212-2030-threads_example";
+const runId="tweets-draft-replenishment--20261212--2030";
+const accountId="threads_example";
+const runQuery={collectionPath:"buzz_fallback_packets",filters:[{field:"writerRoutineRunId",op:"==",value:runId}],orders:[],limit:7,offset:0};
+const pendingQuery={collectionPath:"buzz_fallback_packets",filters:[{field:"workAccountId",op:"==",value:accountId},{field:"status",op:"in",value:["ready_for_harness","processing"]}],orders:[],limit:1,offset:0};
+const packet={status:"ready_for_harness",staged_by:"chatgpt-routine-worker",workAccountId:accountId,writerRoutineRunId:runId,sourceMode:"lightweight",lightweightWriterPacket:{schemaVersion:1,runId:packetId,accountId,characterVersion:3,drafts:[{text:"example"}]}};
+const body={id:"writer-commit-test",epoch:2,checks:{collections:[],documents:[]},mutations:[{path:"buzz_fallback_packets",id:packetId,expectedRevision:null,op:"set",payload:JSON.stringify(packet),createdAt:"2026-12-12T12:00:00Z"}]};
+assert.equal(isWriterPriority("source","query",runQuery),true);
+assert.equal(isWriterPriority("source","query",pendingQuery),true);
+assert.equal(isWriterPriority("source","commit",body),true);
+for(const invalid of [{...runQuery,limit:8},{...runQuery,count:true},{...runQuery,after:["x"]},{...runQuery,shadow:true},{...runQuery,collectionPath:"posts"}])assert.equal(isWriterPriority("source","query",invalid),false);
+assert.equal(isWriterPriority("data","query",runQuery),false);
+assert.equal(isWriterPriority("source","commit",{...body,mutations:[...body.mutations,{...body.mutations[0],path:"posts"}]}),false);
+assert.equal(isWriterPriority("source","commit",{...body,mutations:[{...body.mutations[0],expectedRevision:"old"}]}),false);
+assert.equal(isWriterPriority("source","commit",{...body,mutations:[{...body.mutations[0],id:"wrong"}]}),false);
+assert.equal(isWriterPriority("source","commit",{...body,mutations:[{...body.mutations[0],payload:JSON.stringify({...packet,sourceMode:"strict"})}]}),false);
+const send=(path,body)=>new Request("https://example.invalid/v1/publisher/data/"+path,{method:"POST",body:JSON.stringify(body)});
+days.set(today,GENERAL_LIMIT);
+const callsBefore=queryCalls;
+assert.equal((await dataEndpoint(send("query",runQuery),db,"data")).status,429);
+assert.equal((await dataEndpoint(send("query",runQuery),db,"source")).status,200);
+assert.equal((await dataEndpoint(send("query",pendingQuery),db,"source")).status,200);
+assert.equal((await dataEndpoint(send("commit",body),db,"source")).status,200);
+assert.equal((await dataEndpoint(request("posts"),db,"relay")).status,200);
+assert.equal((await dataEndpoint(request("posts"),db,"source")).status,429);
+assert.equal(queryCalls,callsBefore+4);
+days.set(today,DAILY_LIMIT);
+assert.equal((await dataEndpoint(send("query",runQuery),db,"source")).status,429);
+assert.equal((await dataEndpoint(request("posts"),db,"relay")).status,429);
+assert.equal(queryCalls,callsBefore+4);
+console.log("General workloads stop at 250k; exact Writer staging and authenticated Relay can use protected headroom but never exceed the existing 400k reservation cap.");
