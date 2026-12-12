@@ -54,3 +54,80 @@ import { D1PublisherError } from "../src/lib/services/d1-runtime-client";
 import { isRelayReadBudgetRejected } from "../src/lib/relay-budget-boundary";
 assert.equal(isRelayReadBudgetRejected(new D1PublisherError(429,"data_read_budget_exhausted")),true);
 for(const error of [new D1PublisherError(429,"other"),new D1PublisherError(503,"data_read_budget_exhausted"),new Error("data_read_budget_exhausted"),new D1PublisherError(409,"conflict")])assert.equal(isRelayReadBudgetRejected(error),false);
+
+
+import { D1Store } from "../src/lib/d1/firestore-compat";
+import { isWriterPriority } from "../workers/d1-operational-shadow/writer-budget-priority.mjs";
+import { isBudgeted, DAILY_LIMIT, GENERAL_LIMIT, RESERVE_ROWS } from "../workers/d1-operational-shadow/read-budget.mjs";
+
+// Integration regression: the actual writer and D1 adapter must emit request
+// shapes eligible for protected headroom. The existing endpoint/ledger tests
+// independently exercise reservation and settlement SQL. No live credentials.
+async function verifyWriterWireAdmission(initialCharge:number, shouldStage:boolean) {
+  const time = "2026-12-12T12:00:00.000Z";
+  const accountRow = {id:accountId,revision:"account-r1",created_at:time,updated_at:time,
+    payload_json:JSON.stringify({platform:"threads",autoPostEnabled:true,character_version:2,minPostLength:5,maxPostLength:100})};
+  let charge=initialCharge;
+  let row: {id:string;revision:string;created_at:string;updated_at:string;payload_json:string}|null=null;
+  const requests:string[]=[];
+  const budgeted:string[]=[];
+  const store=new D1Store(async <T>(operation:string,raw?:unknown)=>{
+    // Real transport JSON.stringify omits undefined and encodes the actual
+    // filters/mutations produced by D1Store, not a hand-written wire body.
+    const body=JSON.parse(JSON.stringify(raw??{}));
+    requests.push(operation);
+    if((operation==="query"||operation==="commit")&&isBudgeted("source",operation,body.collectionPath)){
+      budgeted.push(operation);
+      const priority=isWriterPriority("source",operation,body);
+      assert.equal(priority,true,"Writer lost protected admission: "+operation);
+      if(charge+RESERVE_ROWS>DAILY_LIMIT)throw new D1PublisherError(429,"data_read_budget_exhausted");
+      // Known cheap results settle at the existing minimum charge.
+      charge+=200;
+    }
+    if(operation==="get"){
+      return {generation:0,row:body.collectionPath==="accounts"?accountRow:
+        body.collectionPath==="buzz_fallback_packets"?row:null} as T;
+    }
+    if(operation==="query"){
+      if(body.collectionPath==="drafts")return {generation:0,rows:[],order:["__name__"]} as T;
+      assert.equal(body.collectionPath,"buzz_fallback_packets");
+      return {generation:0,rows:[],order:["__name__"]} as T;
+    }
+    if(operation==="status")return {control:{mode:"active",epoch:2}} as T;
+    if(operation==="commit"){
+      const m=body.mutations[0];
+      assert.equal(body.mutations.length,1);
+      assert.equal(m.id,id);
+      assert.equal(m.expectedRevision,null);
+      row={id:m.id,revision:body.id,created_at:m.createdAt,updated_at:time,payload_json:m.payload};
+      return {ok:true,updatedAt:time} as T;
+    }
+    throw Error("unexpected transport operation: "+operation);
+  });
+  const stage=()=>stageLightweightWriter(valid,store as unknown as typeof adminDb,async()=>({runId,expiresAt:Math.floor(Date.now()/1000)+240}));
+  if(shouldStage){
+    const receipt=await stage();
+    assert.equal(receipt.status,"ready_for_harness");
+    assert.deepEqual(budgeted,["query","query","commit"]);
+    assert.ok(row,"successful commit must persist the packet");
+    const readback=await getLightweightWriterPacket(id,store as unknown as typeof adminDb);
+    assert.equal(readback.found,true);
+    assert.equal(readback.status,"ready_for_harness");
+    assert.equal(readback.stagedCount,1);
+    assert.equal(charge,initialCharge+600);
+  }else{
+    await assert.rejects(stage,(e:unknown)=>e instanceof D1PublisherError&&e.status===429);
+    assert.equal(row,null);
+    assert.ok(!requests.includes("commit"),"blocked staging must not write a packet");
+    assert.equal(budgeted.length,initialCharge===DAILY_LIMIT-RESERVE_ROWS?2:1);
+  }
+}
+async function verifyWriterWireAdmissions(){
+  await verifyWriterWireAdmission(GENERAL_LIMIT,true);
+  // A single reservation can fit at this boundary, but the second cannot.
+  // Never claim that writerCanAdmit alone guarantees an entire stage.
+  await verifyWriterWireAdmission(DAILY_LIMIT-RESERVE_ROWS,false);
+  await verifyWriterWireAdmission(DAILY_LIMIT,false);
+  console.log("Writer wire integration: protected queries and commit, packet readback, exhausted and partial-headroom failures passed.");
+}
+void verifyWriterWireAdmissions().catch(e=>{console.error(e);process.exitCode=1;});
