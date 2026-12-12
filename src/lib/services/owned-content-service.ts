@@ -4,6 +4,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { getAccount } from "@/lib/services/firestore.server";
 import type { AccountDoc, Platform, PostDoc } from "@/lib/types";
 import { selectOwnedContentRoutes } from "@/lib/owned-content-routing";
+import { addClickObservation, emptyClickCoverage, type OwnedContentClickCoverage } from "@/lib/owned-content-clicks";
 
 export type OwnedContentSourceType = "website" | "note" | "newsletter" | "other";
 export type OwnedContentSourceStatus = "active" | "paused" | "archived";
@@ -417,7 +418,7 @@ export async function getOwnedContentDistributionWork(
     likes: number;
     replies: number;
     reposts_or_rethreads: number;
-    link_clicks: number;
+    clickCoverage: OwnedContentClickCoverage;
   }>();
   for (const doc of postsSnapshot.docs) {
     const post = doc.data() as PostDoc;
@@ -429,14 +430,14 @@ export async function getOwnedContentDistributionWork(
       likes: 0,
       replies: 0,
       reposts_or_rethreads: 0,
-      link_clicks: 0,
+      clickCoverage: emptyClickCoverage(),
     };
     current.postCount += 1;
     current.impressions += Number(post.metrics?.impressions ?? 0);
     current.likes += Number(post.metrics?.likes ?? 0);
     current.replies += Number(post.metrics?.replies ?? 0);
     current.reposts_or_rethreads += Number(post.metrics?.reposts_or_rethreads ?? 0);
-    current.link_clicks += Number(post.metrics?.link_clicks ?? 0);
+    current.clickCoverage = addClickObservation(current.clickCoverage, post.metrics?.link_clicks);
     performanceByItem.set(itemId, current);
   }
 
@@ -457,14 +458,13 @@ export async function getOwnedContentDistributionWork(
         },
         match,
         previousPostCount: performanceByItem.get(item.id)?.postCount ?? 0,
-        socialPerformance: performanceByItem.get(item.id) ?? {
-          postCount: 0,
-          impressions: 0,
-          likes: 0,
-          replies: 0,
-          reposts_or_rethreads: 0,
-          link_clicks: 0,
-        },
+        socialPerformance: (() => {
+          const { clickCoverage, ...performance } = performanceByItem.get(item.id) ?? {
+            postCount: 0, impressions: 0, likes: 0, replies: 0, reposts_or_rethreads: 0,
+            clickCoverage: emptyClickCoverage(),
+          };
+          return { ...performance, link_clicks: clickCoverage.link_clicks, clickCoverage };
+        })(),
         distributionHooks: unique([...(source.distribution_hooks ?? []), ...(item.distribution_hooks ?? [])]),
       };
     })
