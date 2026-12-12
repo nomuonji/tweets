@@ -14,6 +14,10 @@ on:
       - "src/lib/services/prompt-service.ts"
       - "src/lib/services/tactical-study-service.ts"
       - "scripts/prepare-buzz-work.ts"
+      - "scripts/sync-discovery.ts"
+      - "src/lib/discovery-budget-boundary.ts"
+      - "scripts/test-discovery-budget-boundary.ts"
+      - ".github/workflows/external-discovery.yml"
       - "scripts/consume-buzz-packets.ts"
       - "src/lib/relay-budget-boundary.ts"
       - "scripts/test-lightweight-writer-ingress.ts"
@@ -47,6 +51,10 @@ on:
       - "src/lib/services/prompt-service.ts"
       - "src/lib/services/tactical-study-service.ts"
       - "scripts/prepare-buzz-work.ts"
+      - "scripts/sync-discovery.ts"
+      - "src/lib/discovery-budget-boundary.ts"
+      - "scripts/test-discovery-budget-boundary.ts"
+      - ".github/workflows/external-discovery.yml"
       - "scripts/consume-buzz-packets.ts"
       - "src/lib/relay-budget-boundary.ts"
       - "scripts/test-lightweight-writer-ingress.ts"
@@ -101,6 +109,8 @@ jobs:
       - run: npx tsc --noEmit
       - name: Production prebuild service regressions
         run: npm run prebuild
+      - name: Discovery shared D1 admission boundary
+        run: npx tsx scripts/test-discovery-budget-boundary.ts
       - name: D1 document adapter contract
         run: npx tsx scripts/test-d1-document-adapter.ts
       - name: Reconciliation codec contract
