@@ -10,6 +10,7 @@
  *   npm run analyze:patterns            # with LLM content insights
  *   npm run analyze:patterns -- --no-insights
  */
+import { isDiscoveryD1AdmissionBlocked as isSharedD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import type { PostDoc } from "@/lib/types";
@@ -54,6 +55,7 @@ async function fetchRecentPostsForAccount(
       .get();
     return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as PostDoc);
   } catch (error) {
+    if (isSharedD1AdmissionBlocked(error)) throw error;
     const message = (error as Error).message ?? "";
     if (!message.includes("requires an index")) throw error;
     const fallback = await adminDb
@@ -197,6 +199,7 @@ async function main() {
               insightsGenerated += 1;
             }
           } catch (error) {
+            if (isSharedD1AdmissionBlocked(error)) throw error;
             console.warn(
               `[Pattern] Content insights skipped for ${account.handle}:`,
               (error as Error).message,
@@ -228,6 +231,7 @@ async function main() {
             );
           }
         } catch (error) {
+          if (isSharedD1AdmissionBlocked(error)) throw error;
           console.warn(
             `[Pattern] Discovery keywords skipped for ${account.handle}:`,
             (error as Error).message,
@@ -241,6 +245,7 @@ async function main() {
         `[Pattern] ${account.handle} v${characterVersion}: ${analysis.patterns.length} patterns from ${analysis.analyzedPosts} comparable ${measurementWindow} posts (median exposure ${analysis.accountMedianImpressions ?? "n/a"}, median engagement ${((analysis.accountMedianEngagementRate ?? 0) * 100).toFixed(2)}%)${analysis.content_insights ? " +content insights" : ""}.`,
       );
     } catch (error) {
+      if (isSharedD1AdmissionBlocked(error)) throw error;
       console.error(`[Pattern] Failed for ${account.handle}:`, error);
     }
   }

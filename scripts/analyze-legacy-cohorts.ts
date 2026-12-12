@@ -1,3 +1,4 @@
+import { isDiscoveryD1AdmissionBlocked as isSharedD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
 import { FieldValue } from "firebase-admin/firestore";
 import { DateTime } from "luxon";
 import { belongsToCharacterVersion, getCharacterVersion } from "@/lib/character-version";
@@ -126,6 +127,7 @@ async function main() {
       );
       updated += 1;
     } catch (error) {
+      if (isSharedD1AdmissionBlocked(error)) throw error;
       console.error(
         `[LegacyCohort] Failed for ${account.handle ?? account.id}:`,
         error instanceof Error ? error.message : String(error),
