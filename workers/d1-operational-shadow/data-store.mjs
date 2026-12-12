@@ -1,5 +1,5 @@
 import {compileDocumentQuery,pathOk,idOk} from "./document-query.mjs";
-import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,emitUsage} from "./read-budget.mjs";
+import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,emitUsage,readBudgetStatus} from "./read-budget.mjs";
 const reply=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"}});
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const first=async(db,sql,...args)=>prep(db,sql,...args).first();
@@ -13,6 +13,7 @@ export async function dataEndpoint(req,db,role){
   try{
     const control=await first(db,"SELECT mode,epoch FROM data_store_control WHERE id=1");
     if(path.endsWith("/status")&&req.method==="GET")return reply({control});
+    if(path.endsWith("/budget-status")&&req.method==="GET")return reply({budget:await readBudgetStatus(db)});
     if(req.method!=="POST")return reply({error:"method_not_allowed"},405);
     const b=await parse(req);
     if(path.endsWith("/query")){
