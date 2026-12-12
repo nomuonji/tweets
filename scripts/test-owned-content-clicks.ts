@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { emptyClickCoverage, addClickObservation } from "../src/lib/owned-content-clicks";
+const empty = emptyClickCoverage();
+assert.equal(empty.link_clicks,null);
+const missing = addClickObservation(empty,null);
+assert.deepEqual(missing,{observedPosts:0,missingPosts:1,observedClicks:0,link_clicks:null});
+const zero = addClickObservation(empty,0);
+assert.deepEqual(zero,{observedPosts:1,missingPosts:0,observedClicks:0,link_clicks:0});
+const positive = addClickObservation(zero,4);
+assert.equal(positive.link_clicks,4);
+const partial = addClickObservation(positive,undefined);
+assert.deepEqual(partial,{observedPosts:2,missingPosts:1,observedClicks:4,link_clicks:null});
+assert.equal(addClickObservation(missing,7).link_clicks,null);
+for (const invalid of [-1,NaN,Infinity,"0",0.5]) assert.equal(addClickObservation(empty,invalid).link_clicks,null);
+console.log("Owned-content click coverage regressions passed");
