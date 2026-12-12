@@ -226,7 +226,8 @@ async function createDrafts(
     }
 
     const latestPosts = await transaction.get(
-      adminDb.collection("posts").where("account_id", "==", accountId).limit(100),
+      adminDb.collection("posts").where("account_id", "==", accountId)
+        .where("created_at", ">=", "1970-01-01T00:00:00Z").orderBy("created_at", "desc").limit(100),
     );
     const latestPostTexts = latestPosts.docs
       .map((doc) => String(doc.data().text ?? ""))
