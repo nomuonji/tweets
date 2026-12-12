@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,DAILY_LIMIT,RESERVE_ROWS} from "../workers/d1-operational-shadow/read-budget.mjs";
+import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,DAILY_LIMIT,RESERVE_ROWS,readBudgetStatus} from "../workers/d1-operational-shadow/read-budget.mjs";
 import {dataEndpoint} from "../workers/d1-operational-shadow/data-store.mjs";
 const days=new Map();let queryCalls=0;
 const db={prepare(sql){return {bind(...p){return {async run(){
@@ -14,7 +14,7 @@ const db={prepare(sql){return {bind(...p){return {async run(){
     days.set(day,old+delta);return {meta:{changes:1}};
   }
   throw Error("unexpected SQL");
-},async first(){return {mode:"active",epoch:2};}};}};},async batch(){
+},async first(){if(sql.startsWith("SELECT charged_rows"))return days.has(p[0])?{charged_rows:days.get(p[0]),admitted_requests:1}:null;return {mode:"active",epoch:2};}};}};},async batch(){
   queryCalls++;
   return [{results:[{generation:0}],meta:{rows_read:1,rows_written:0}},{results:[],meta:{rows_read:19,rows_written:0}}];
 }};
@@ -43,3 +43,25 @@ assert.equal((await dataEndpoint(request("drafts"),db,"source")).status,200);
 assert.equal((await dataEndpoint(request("external_posts"),db,"scheduler")).status,200);
 assert.equal(queryCalls,2);
 console.log("D1 admission: concurrent reservation, UTC reset, unknown spend, and publisher-priority regressions passed.");
+
+const before=days.get(today);
+const statusResponse=await dataEndpoint(new Request("https://example.invalid/v1/publisher/data/budget-status"),db,"data");
+assert.equal(statusResponse.status,200);
+const {budget}=await statusResponse.json();
+assert.equal(budget.chargedRows,DAILY_LIMIT);
+assert.equal(budget.canAdmit,false);
+assert.equal(budget.remainingRows,0);
+assert.equal(budget.providerQuotaVerified,false);
+assert.equal(days.get(today),before);
+assert.equal(queryCalls,2);
+const reset=await readBudgetStatus(db,new Date("2027-01-01T00:00:00Z"));
+assert.equal(reset.chargedRows,0);
+assert.equal(reset.canAdmit,true);
+assert.equal(reset.resetAt,"2027-01-02T00:00:00.000Z");
+const partialDay="2027-01-03";
+days.set(partialDay,DAILY_LIMIT-RESERVE_ROWS+1);
+const partial=await readBudgetStatus(db,new Date(partialDay+"T12:00:00Z"));
+assert.equal(partial.remainingRows,RESERVE_ROWS-1);
+assert.equal(partial.canAdmit,false);
+assert.equal((await dataEndpoint(new Request("https://example.invalid/v1/publisher/data/budget-status"),db,"unknown")).status,403);
+console.log("D1 quota status: no mutation, next UTC day, partial reservation headroom, auth.");
