@@ -402,16 +402,18 @@ export async function getOwnedContentDistributionWork(
   const account = await getAccount(accountId);
   if (!account) throw new Error("Account not found.");
 
-  const [sources, itemSnapshot, postsSnapshot] = await Promise.all([
-    listOwnedContentSources({ accountId, status: "active", limit: 200 }),
-    itemCollection().get(),
-    adminDb.collection("posts").where("account_id", "==", accountId).limit(500).get(),
-  ]);
+  // Fetch eligible routes before spending the post-history read budget.
+  const sources = await listOwnedContentSources({ accountId, status: "active", limit: 200 });
+  const itemSnapshot = sources.length ? await itemCollection().get() : null;
   const sourceMap = new Map(sources.map((source) => [source.id, source]));
   const { candidateItems: allItems, routingDiagnostics } = selectOwnedContentRoutes(
-    account, sources, itemSnapshot.docs.map(mapItem).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    account, sources, (itemSnapshot?.docs ?? []).map(mapItem).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     Math.max(limit * 5, 100),
   );
+  const postsSnapshot = allItems.length ? await adminDb.collection("posts")
+    .where("account_id", "==", accountId)
+    .where("owned_content_item_id", "!=", "")
+    .limit(500).get() : null;
   const performanceByItem = new Map<string, {
     postCount: number;
     impressions: number;
@@ -420,7 +422,7 @@ export async function getOwnedContentDistributionWork(
     reposts_or_rethreads: number;
     clickCoverage: OwnedContentClickCoverage;
   }>();
-  for (const doc of postsSnapshot.docs) {
+  for (const doc of postsSnapshot?.docs ?? []) {
     const post = doc.data() as PostDoc;
     const itemId = post.owned_content_item_id;
     if (!itemId) continue;
@@ -486,6 +488,7 @@ export async function getOwnedContentDistributionWork(
       eligibleItemCount: candidates.length,
       unusedCandidateCount: candidates.filter((item) => item.previousPostCount === 0).length,
     },
+    performanceScope: { linkedPostsRead: postsSnapshot?.docs.length ?? 0, limit: 500, potentiallyTruncated: (postsSnapshot?.docs.length ?? 0) >= 500, note: "Bounded linked-post sample; unlinked historical posts are not counted." },
     sourceAbstraction: {
       supportedSourceTypes: ["website", "note", "newsletter", "other"] as OwnedContentSourceType[],
       providerExamples: ["sites_operator", "note", "manual"],
