@@ -5,6 +5,7 @@
  * writes must pass the live Buzz Harness and its exact-copy save authorization.
  * Both v1 and v2 use writer quality gates and exact-copy authorization. Do not use this script to author posts.
  */
+import { isRelayReadBudgetRejected } from "@/lib/relay-budget-boundary";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { adminDb } from "@/lib/firebase/admin";
@@ -146,6 +147,10 @@ async function processPacket(item: Claimed): Promise<void> {
       if (snapshots.length !== drafts.length || snapshots.some((s, i) => !s.exists || s.get("text") !== drafts[i].text || s.get("target_account_id") !== packet.accountId || s.get("character_version") !== packet.characterVersion || s.get("provenance.batchId") !== item.id)) throw new Error("Lightweight draft readback mismatch.");
       console.log("[Buzz Relay] Lightweight drafts saved", JSON.stringify({ packetId: item.id, draftIds: drafts.map(d => d.id) }));
     } catch (error) {
+      // Admission failure is not a content failure. Preserve processing lease;
+      // existing cron can reclaim the same immutable packet after expiry.
+      // A committed transaction is already completed, never reset it.
+      if (isRelayReadBudgetRejected(error)) throw error;
       const state = await ref.get();
       if (state.get("status") === "processing") await ref.update({ status: "needs_attention", lease_until: null, last_error: String(error).slice(0, 1400), updated_at: DateTime.utc().toISO() });
       throw error;
@@ -330,6 +335,7 @@ async function main() {
     } catch (error) {
       failed += 1;
       console.error(`[Buzz Relay] Packet ${item.id} failed:`, error);
+      if (isRelayReadBudgetRejected(error)) break;
     }
   }
   console.log("[Buzz Relay] Result", JSON.stringify({ processed, failed }));
