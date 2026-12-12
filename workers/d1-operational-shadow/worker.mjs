@@ -73,6 +73,10 @@ export async function verifyVercelToken(token,loadKeys=async(issuer)=>{
     return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decodeBase64Url(parts[2]),new TextEncoder().encode(parts[0]+"."+parts[1]));
   }catch{return false;}
 }
+// Called only after the existing data-role JWT signature and claims checks.
+export function verifiedDataBudgetRole(c){
+  return c.workflow_ref==="nomuonji/tweets/.github/workflows/buzz-harness-relay.yml@refs/heads/main"?"relay":"data";
+}
 async function authorized(req){
   const value=req.headers.get("Authorization")??"";
   if(!value.startsWith("Bearer "))return null;
@@ -81,7 +85,7 @@ async function authorized(req){
   if(await verifyGitHubToken(token,undefined,undefined,"scheduler"))return "scheduler";
   if(await verifyGitHubToken(token,undefined,undefined,"refresh"))return "refresh";
   if(await verifyGitHubToken(token,undefined,undefined,"migration"))return "migration";
-  if(await verifyGitHubToken(token,undefined,undefined,"data"))return "data";
+  if(await verifyGitHubToken(token,undefined,undefined,"data"))return verifiedDataBudgetRole(decodeJson(token.split(".")[1]));
   if(await verifyVercelToken(token))return "source";
   return null;
 }

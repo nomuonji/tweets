@@ -13,7 +13,7 @@ export async function getD1OperationalDrafts(accountId:string){
   return (await d1Request<{authority:"d1";items:DraftDoc[]}>("operational-drafts?accountId="+encodeURIComponent(accountId),undefined,token())).items;
 }
 
-export type DataReadBudget={quotaDay:string;chargedRows:number;admittedRequests:number;limit:number;reservationRows:number;remainingRows:number;canAdmit:boolean;resetAt:string;providerQuotaVerified:false};
+export type DataReadBudget={quotaDay:string;chargedRows:number;admittedRequests:number;limit:number;reservationRows:number;remainingRows:number;canAdmit:boolean;generalLimit?:number;generalRemainingRows?:number;writerCanAdmit?:boolean;resetAt:string;providerQuotaVerified:false};
 export async function getD1ReadBudget(){
   return (await d1Request<{budget:DataReadBudget}>("data/budget-status",undefined,token())).budget;
 }

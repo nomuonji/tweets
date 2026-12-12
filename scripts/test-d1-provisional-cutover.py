@@ -184,6 +184,12 @@ class Cutover(unittest.TestCase):
   self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,1)
   self.assertEqual(self.db.execute("SELECT charged_rows FROM data_read_budget WHERE quota_day=?",(day,)).fetchone()[0],351200)
   self.assertEqual(self.db.execute(reserve,("2026-12-12",50000,400000)).rowcount,1)
+  priority_day="2027-01-05"
+  for _ in range(5):self.assertEqual(self.db.execute(reserve,(priority_day,50000,250000)).rowcount,1)
+  self.assertEqual(self.db.execute(reserve,(priority_day,50000,250000)).rowcount,0)
+  for _ in range(3):self.assertEqual(self.db.execute(reserve,(priority_day,50000,400000)).rowcount,1)
+  self.assertEqual(self.db.execute(reserve,(priority_day,50000,400000)).rowcount,0)
+  self.assertEqual(self.db.execute("SELECT charged_rows FROM data_read_budget WHERE quota_day=?",(priority_day,)).fetchone()[0],400000)
 
  def test_relay_recent_posts_order_and_cost(self):
   # Inverted IDs deliberately put the newest overlay record beyond the old ID limit.
