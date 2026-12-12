@@ -3,6 +3,9 @@
 // Failed/unknown outcomes burn their reservation. Never retry a hard quota.
 export const DAILY_LIMIT=400000;
 export const RESERVE_ROWS=50000;
+// General workloads cannot consume the final three admission reservations.
+// A shared ledger still enforces the same total DAILY_LIMIT for all lanes.
+export const GENERAL_LIMIT=250000;
 export function isBudgeted(role,operation,path){
   if(role==="scheduler"||role==="refresh")return false;
   // Point lookups are cheap and native publisher endpoints do not use this
@@ -10,12 +13,12 @@ export function isBudgeted(role,operation,path){
   if(operation==="get")return false;
   return !(operation==="query"&&(path==="accounts"||path==="drafts"));
 }
-export async function reserveReadBudget(db,now=new Date()){
+export async function reserveReadBudget(db,now=new Date(),writerPriority=false){
   const day=now.toISOString().slice(0,10);
   const r=await db.prepare(`INSERT INTO data_read_budget(quota_day,charged_rows,admitted_requests)
     VALUES(?,?,1) ON CONFLICT(quota_day) DO UPDATE SET
     charged_rows=charged_rows+excluded.charged_rows,admitted_requests=admitted_requests+1
-    WHERE charged_rows+excluded.charged_rows<=?`).bind(day,RESERVE_ROWS,DAILY_LIMIT).run();
+    WHERE charged_rows+excluded.charged_rows<=?`).bind(day,RESERVE_ROWS,writerPriority?DAILY_LIMIT:GENERAL_LIMIT).run();
   return r.meta?.changes===1?{day,amount:RESERVE_ROWS}:null;
 }
 export function batchUsage(results){
@@ -48,5 +51,6 @@ export async function readBudgetStatus(db,now=new Date()){
   const charged=row?.charged_rows??0, requests=row?.admitted_requests??0;
   if(!Number.isSafeInteger(charged)||charged<0||!Number.isSafeInteger(requests)||requests<0)throw Error("invalid_read_budget_state");
   const remaining=Math.max(0,DAILY_LIMIT-charged);
-  return {quotaDay:day,chargedRows:charged,admittedRequests:requests,limit:DAILY_LIMIT,reservationRows:RESERVE_ROWS,remainingRows:remaining,canAdmit:remaining>=RESERVE_ROWS,resetAt:new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString(),providerQuotaVerified:false};
+  const generalRemaining=Math.max(0,GENERAL_LIMIT-charged);
+  return {quotaDay:day,chargedRows:charged,admittedRequests:requests,limit:DAILY_LIMIT,reservationRows:RESERVE_ROWS,remainingRows:remaining,canAdmit:generalRemaining>=RESERVE_ROWS,generalLimit:GENERAL_LIMIT,generalRemainingRows:generalRemaining,writerCanAdmit:remaining>=RESERVE_ROWS,resetAt:new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString(),providerQuotaVerified:false};
 }
