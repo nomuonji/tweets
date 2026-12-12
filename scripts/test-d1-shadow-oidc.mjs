@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
 import { verifyGitHubToken, validClaims } from "../workers/d1-operational-shadow/worker.mjs";
 import worker from "../workers/d1-operational-shadow/worker.mjs";
@@ -35,3 +36,19 @@ assert.equal(await verifyGitHubToken(await sign(claims,{alg:"none",kid:"fixture"
 const r=await worker.fetch(new Request("https://example.invalid/v1/shadow/status"),{DB:{batch(){throw Error("unauthorized DB access")}}});
 assert.equal(r.status,401);
 console.log("15 OIDC and unauthorized access regression cases passed.");
+
+const schedulerWorkflow=readFileSync(new URL("../.github/workflows/scheduler.yml",import.meta.url),"utf8");
+const guard=schedulerWorkflow.split("\n").find(line=>line.trimStart().startsWith("if: "));
+assert.ok(guard,"scheduler guard missing");
+assert.match(guard,/github\.ref == 'refs\/heads\/main'/);
+assert.match(guard,/github\.event\.workflow_run\.event == 'schedule'/);
+assert.match(guard,/github\.event\.workflow_run\.head_branch == 'main'/);
+assert.match(guard,/github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+assert.match(guard,/conclusion == 'success' \|\| github\.event\.workflow_run\.conclusion == 'failure' \|\| github\.event\.workflow_run\.conclusion == 'timed_out'/);
+assert.match(schedulerWorkflow,/cron: "7,22,37,52 \* \* \* \*"/);
+assert.match(schedulerWorkflow,/cancel-in-progress: false/);
+const schedulerClaims={...claims,workflow_ref:"nomuonji/tweets/.github/workflows/scheduler.yml@refs/heads/main",event_name:"workflow_run"};
+assert.equal(await verifyGitHubToken(await sign(schedulerClaims),async()=>[jwk],now,"scheduler"),true);
+assert.equal(await verifyGitHubToken(await sign({...schedulerClaims,event_name:"pull_request"}),async()=>[jwk],now,"scheduler"),false);
+assert.equal(await verifyGitHubToken(await sign({...schedulerClaims,repository_id:"999"}),async()=>[jwk],now,"scheduler"),false);
+console.log("Scheduler recovery guard, unchanged cadence, and OIDC boundary verified.");
