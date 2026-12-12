@@ -14,7 +14,7 @@ class Cutover(unittest.TestCase):
   self.seed("accounts","a",{"concept":"original","character_version":2})
   self.seed("strategy_preparation","s",{"revision":1})
   self.seed("drafts","old",{"status":"scheduled"})
-  if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost"):
+  if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost","test_relay_recent_posts_order_and_cost"):
    self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z"}),"a"*64,T,T) for i in range(14000)])
   self.db.executescript((BASE/"0009_provisional_live_cutover.sql").read_text())
   self.db.execute("INSERT INTO data_cutover VALUES(1,?,(SELECT COUNT(*) FROM document_shadow),'pending')",(T,))
@@ -179,4 +179,31 @@ class Cutover(unittest.TestCase):
   self.assertEqual(self.db.execute(reserve,(day,50000,400000)).rowcount,1)
   self.assertEqual(self.db.execute("SELECT charged_rows FROM data_read_budget WHERE quota_day=?",(day,)).fetchone()[0],351200)
   self.assertEqual(self.db.execute(reserve,("2026-12-12",50000,400000)).rowcount,1)
+
+ def test_relay_recent_posts_order_and_cost(self):
+  # Inverted IDs deliberately put the newest overlay record beyond the old ID limit.
+  self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("baseline_history","zz-new",json.dumps({"account_id":"7","created_at":"2026-12-31T00:00:00Z"}),"r",T,T))
+  self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("baseline_history","00007","gone",T))
+  self.db.executescript((BASE/"0012_account_created_query_index.sql").read_text())
+  old_sql="""SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND (json_type(payload_json,'$.account_id')='text' AND json_extract(payload_json,'$.account_id')=?) ORDER BY id ASC LIMIT 100"""
+  new_sql="""SELECT id,payload_json,revision,created_at,updated_at FROM data_live_documents WHERE collection_path=? AND (json_type(payload_json,'$.account_id')='text' AND json_extract(payload_json,'$.account_id')=?) AND (json_type(payload_json,'$.created_at')='text' AND json_extract(payload_json,'$.created_at')>=?) AND json_type(payload_json,'$.created_at') IS NOT NULL ORDER BY json_extract(payload_json,'$.created_at') DESC,id DESC LIMIT 100"""
+  def measure(sql,args):
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(sql,args).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  old,old_ticks=measure(old_sql,("baseline_history","7"))
+  new,new_ticks=measure(new_sql,("baseline_history","7","1970-01-01T00:00:00Z"))
+  self.assertEqual(len(new),100)
+  self.assertNotIn("zz-new",[r[0] for r in old])
+  self.assertEqual(new[0][0],"zz-new")
+  self.assertNotIn("00007",[r[0] for r in new])
+  dates=[json.loads(r[1])["created_at"] for r in new]
+  self.assertEqual(dates,sorted(dates,reverse=True))
+  plan=self.db.execute("EXPLAIN QUERY PLAN "+new_sql,("baseline_history","7","1970-01-01T00:00:00Z")).fetchall()
+  self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
+  self.assertLess(new_ticks,old_ticks/5,(old_ticks,new_ticks))
+  print(f"Relay recent posts SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}")
+
 if __name__=="__main__":unittest.main()
