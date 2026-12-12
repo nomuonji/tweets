@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { selectPerformanceSnapshotWrites } from "@/lib/performance-snapshots";
 import { adminDb } from "@/lib/firebase/admin";
 import type {D1DocumentSnapshot} from "@/lib/d1/firestore-compat";
 import {
@@ -38,7 +39,21 @@ export async function getAccount(id: string, includeCredentials = true): Promise
 
 // --- Post & Ranking Functions ---
 export async function upsertPost(post: PostDoc): Promise<void> {
-    await adminDb.collection("posts").doc(post.id).set(post, { merge: true });
+    const ref = adminDb.collection("posts").doc(post.id);
+    const {performance_snapshots:incoming,...base} = post;
+    if (!incoming || Object.keys(selectPerformanceSnapshotWrites(post.created_at,undefined,incoming)).length===0) {
+      await ref.set(base,{merge:true});
+      return;
+    }
+    // The D1 adapter already reads the document before every write. Reuse that
+    // read inside the transaction so a concurrent capture cannot be overwritten.
+    await adminDb.runTransaction(async tx=>{
+      const current=await tx.get(ref);
+      const previous=current.data() as PostDoc|undefined;
+      const fields=selectPerformanceSnapshotWrites(previous?.created_at??post.created_at,previous?.performance_snapshots,incoming);
+      tx.set(ref,base,{merge:true});
+      if(Object.keys(fields).length)tx.update(ref,fields);
+    },{maxAttempts:1});
 }
 
 export async function getTopPosts(
