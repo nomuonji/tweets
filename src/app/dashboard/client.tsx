@@ -31,7 +31,7 @@ type AccountData = {
 };
 
 type DashboardClientProps = {
-  initialApiUsage: { month: string; count: number };
+  initialApiUsage: { month: string; count: number | null; budget?: number | null; remaining?: number | null; unattributed?: number; outcomeUnknown?: number; accountingConsistent?: boolean; buckets?: Record<string, { reserved: number; http_success: number; http_failure: number }> };
   initialDrafts: DraftDoc[];
   initialAccountData: AccountData | null;
   errors: {
@@ -288,8 +288,8 @@ export function DashboardClient({
           <div className="space-y-6">
             <div className="grid gap-4 lg:grid-cols-3">
               <Stat
-                label="RapidAPI 呼び出し数"
-                value={initialApiUsage.count.toLocaleString("ja-JP")}
+                label="RapidAPI 予約枠（実課金件数ではない）"
+                value={initialApiUsage.count === null ? "未取得" : `${initialApiUsage.count.toLocaleString("ja-JP")}${initialApiUsage.budget != null ? ` / ${initialApiUsage.budget.toLocaleString("ja-JP")}` : ""}`}
                 hint={
                   initialApiUsage.month
                     ? `対象月: ${initialApiUsage.month}`
@@ -301,6 +301,20 @@ export function DashboardClient({
               </div>
             </div>
 
+            {initialApiUsage.buckets && (
+              <div className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+                <p className="font-medium">RapidAPI 用途別予約・HTTP結果</p>
+                <p className="mt-1 text-xs opacity-75">内訳不明: {initialApiUsage.unattributed ?? "未取得"}件 / 結果不明: {initialApiUsage.outcomeUnknown ?? "未取得"}件（旧記録を含む）。プロバイダ請求は未照合。</p>
+                {initialApiUsage.accountingConsistent === false && <p role="alert">集計の不整合あり</p>}
+                <table className="mt-2 w-full text-left text-xs">
+                  <thead><tr><th>用途</th><th>予約</th><th>HTTP成功</th><th>HTTP失敗</th></tr></thead>
+                  <tbody>{Object.entries(initialApiUsage.buckets).map(([key, item]) => (
+                    <tr key={key}><td>{({ timeline_initial: "タイムライン", timeline_retry: "再試行", timeline_fallback: "別経路", search_top: "検索 Top", search_latest: "検索 Latest", unclassified: "分類なし" } as Record<string, string>)[key] ?? key}</td><td>{item.reserved}</td><td>{item.http_success}</td><td>{item.http_failure}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+            
             <SmartTweetGenerator accounts={accountOptions} />
 
             <div className="grid gap-4 lg:grid-cols-2">
