@@ -139,7 +139,7 @@ character sheet and use the source only for an abstract writing technique.
         const metricLabel = measuredPatternAnalysis.exposureMetric ?? "表示数";
         const medianExposure = measuredPatternAnalysis.accountMedianImpressions ?? 0;
         const medianRate = measuredPatternAnalysis.accountMedianEngagementRate;
-        const fmt = (value: number) => `${(value * 100).toFixed(2)}%`;
+        const fmt = (value: number | null) => value == null ? "unknown" : `${(value * 100).toFixed(2)}%`;
         const reliable = measuredPatternAnalysis.patterns
           .filter((stat) => stat.count >= 3 && typeof stat.medianImpressions === "number" && Number.isFinite(stat.medianImpressions))
           .sort((a, b) => (b.medianImpressions ?? -1) - (a.medianImpressions ?? -1));
