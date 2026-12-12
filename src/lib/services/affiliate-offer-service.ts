@@ -1,3 +1,4 @@
+import { isDiscoveryD1AdmissionBlocked as isD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
 import { DateTime } from "luxon";
 import { checkCanonicalPlacement, isA8Offer } from "@/lib/services/affiliate-placement-service";
 import { generateSuggestion, GenerationUnavailableError } from "@/lib/ai/generation-client";
@@ -995,6 +996,7 @@ export async function reconcilePendingAffiliateReplies(
       await finalizeReplyLink(reply.id, true);
       result.recovered += 1;
     } catch (error) {
+      if (isD1AdmissionBlocked(error)) throw error;
       result.errors += 1;
       console.warn("[Affiliate Reply] Automatic reconciliation unavailable", reply.id,
         error instanceof Error ? error.message : String(error));
