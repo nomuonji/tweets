@@ -1,6 +1,6 @@
 import { belongsToCharacterVersion } from "@/lib/character-version";
 import type { PostDoc, PostMetrics } from "@/lib/types";
-import { isPerformanceSnapshotDue } from "@/lib/performance-snapshots";
+import { hasValidPerformanceSnapshotTime } from "@/lib/performance-snapshots";
 
 export type AgeMatchedMeasurementWindow = "48h" | "72h";
 export type MeasurementBasis =
@@ -55,11 +55,10 @@ export function selectAgeMatchedCohort(
 
     const exact72 = post.performance_snapshots?.["72h"];
     if (
-      exact72 &&
       // The stored age is rounded to two decimal places. Validate the
       // actual observation timestamp against the same half-open interval
       // used by the capture job, rather than the broad legacy cohort.
-      isPerformanceSnapshotDue(post.created_at, new Date(exact72.captured_at), "72h") &&
+      hasValidPerformanceSnapshotTime(post.created_at, exact72, "72h") &&
       validExposure(exact72.metrics)
     ) {
       candidates["72h"].push({
