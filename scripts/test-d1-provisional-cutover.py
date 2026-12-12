@@ -258,7 +258,8 @@ class Cutover(unittest.TestCase):
    self.db.set_progress_handler(progress,100)
    try:return self.db.execute(sql,args).fetchall(),ticks[0]
    finally:self.db.set_progress_handler(None,0)
-  cases=[("owned",old_owned,new_owned,("posts","7","",500,0)),("empty",old_owned,new_owned,("posts","99-missing","",500,0)),("batch",batch,batch,("posts","batch-target",500,0))]
+  batch_indexed=batch.replace("ORDER BY id ASC","AND json_type(payload_json,'$.draft_provenance.batchId') IS NOT NULL ORDER BY json_extract(payload_json,'$.draft_provenance.batchId') ASC,id ASC")
+  cases=[("owned",old_owned,new_owned,("posts","7","",500,0)),("empty",old_owned,new_owned,("posts","99-missing","",500,0)),("batch",batch,batch_indexed,("posts","batch-target",500,0))]
   old=[measure(q,a) for _,q,_,a in cases]
   self.db.executescript((BASE/"0014_sparse_post_attribution_indexes.sql").read_text())
   for (name,_,q,a),(before,old_ticks) in zip(cases,old):
