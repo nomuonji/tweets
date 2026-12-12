@@ -19,7 +19,7 @@ export default async function DashboardPage() {
   const apiUsage =
     apiUsageResult[0]?.status === "fulfilled"
       ? apiUsageResult[0].value
-      : { month: "", count: 0 };
+      : { month: "", count: null };
 
   return (
     <DashboardClient
