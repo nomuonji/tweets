@@ -14,6 +14,8 @@ on:
       - "scripts/analyze-legacy-cohorts.ts"
       - "scripts/test-performance-learning.ts"
       - "scripts/test-performance-cohorts.ts"
+      - "scripts/test-tactical-study.ts"
+      - "src/lib/tactical-study.ts"
       - "src/lib/performance-cohorts.ts"
       - "scripts/test-generation-fallback.ts"
       - "scripts/auto-generate-drafts.ts"
@@ -61,6 +63,8 @@ on:
       - "scripts/test-performance-learning.ts"
       - "scripts/analyze-legacy-cohorts.ts"
       - "scripts/test-performance-cohorts.ts"
+      - "scripts/test-tactical-study.ts"
+      - "src/lib/tactical-study.ts"
       - "src/lib/performance-cohorts.ts"
       - "src/app/api/gemini/generate/route.ts"
       - "src/app/api/gemini/prepare-prompt/route.ts"
@@ -104,6 +108,9 @@ jobs:
 
       - name: Age-matched performance cohort tests
         run: npm run test:performance-cohorts
+
+      - name: Tactical experiment evidence regression
+        run: npm run test:tactical-study
 
       - name: Batch generation and provider fallback tests
         run: npm run test:generation-fallback

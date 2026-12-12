@@ -1,4 +1,5 @@
 /** Tactical studies are append-only research, never publication authorization. */
+import {isPerformanceSnapshotDue} from "@/lib/performance-snapshots";
 export type TacticalArm = "control" | "variant";
 export type TacticalLabel = {post_id:string; arm:TacticalArm};
 export type TacticalPost = {
@@ -16,7 +17,7 @@ export function observedReactions(m: {likes?:number|null;replies?:number|null;re
 export const eligibleTacticalPosts = (posts:TacticalPost[],account:string,version:number) => posts.filter(p=>{
   const s=p.performance_snapshots?.["72h"];
   return p.account_id===account&&p.character_version===version&&Number.isFinite(Date.parse(p.created_at))&&
-    !!s&&s.age_hours>=72&&s.age_hours<78&&typeof s.metrics.impressions==="number"&&Number.isFinite(s.metrics.impressions)&&s.metrics.impressions>=0;
+    !!s&&typeof s.captured_at==="string"&&isPerformanceSnapshotDue(p.created_at,new Date(s.captured_at),"72h")&&typeof s.metrics.impressions==="number"&&Number.isFinite(s.metrics.impressions)&&s.metrics.impressions>=0;
 });
 export function bindTacticalObservations(posts:TacticalPost[],account:string,version:number,labels:TacticalLabel[]):TacticalObservation[]{
   const eligible=eligibleTacticalPosts(posts,account,version);
@@ -26,7 +27,7 @@ export function bindTacticalObservations(posts:TacticalPost[],account:string,ver
   if(by.size!==labels.length||by.size!==ids.size||labels.some(l=>!ids.has(l.post_id)||!["control","variant"].includes(l.arm)))throw Error("Classify every eligible post exactly once; no cherry-picking or foreign posts");
   return eligible.map(p=>{
     const s=p.performance_snapshots!["72h"]!;
-    return {post_id:p.id,arm:by.get(p.id)!,created_at:p.created_at,captured_at:s.captured_at??null,age_hours:s.age_hours,impressions:s.metrics.impressions!,reactions:observedReactions(s.metrics)};
+    return {post_id:p.id,arm:by.get(p.id)!,created_at:p.created_at,captured_at:s.captured_at??null,age_hours:(Date.parse(s.captured_at!)-Date.parse(p.created_at))/3_600_000,impressions:s.metrics.impressions!,reactions:observedReactions(s.metrics)};
   }).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)||a.post_id.localeCompare(b.post_id));
 }
 function armSummary(rows:TacticalObservation[],threshold:number) {
@@ -85,8 +86,9 @@ export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],account
     const meta=p.draft_provenance!,snapshot=p.performance_snapshots?.["72h"];
     const candidateId=meta.candidateId??null,arm=meta.structure??null;
     const measured=eligibleIds.has(p.id);
+    const ageHours=typeof snapshot?.captured_at==="string"?(Date.parse(snapshot.captured_at)-Date.parse(p.created_at))/3_600_000:NaN;
     return {post_id:p.id,source_draft_id:p.source_draft_id??null,candidate_id:candidateId,arm,created_at:p.created_at,
-      age_hours:snapshot?.age_hours??null,impressions:measured?snapshot!.metrics.impressions:null,
+      age_hours:Number.isFinite(ageHours)?ageHours:null,impressions:measured?snapshot!.metrics.impressions:null,
       reactions:measured?observedReactions(snapshot!.metrics):null,
       status:!candidateId||!arm||!p.source_draft_id?"attribution_missing":candidateCounts.get(candidateId)!>1?"duplicate_candidate":measured?"measured":snapshot?"outside_window_or_missing_exposure":"awaiting_snapshot"};
   });
