@@ -67,7 +67,7 @@ export async function saveEditorialReferenceNote(input:unknown,store=adminDb,now
    const post={...p.data(),id:p.id} as ExternalPostDoc,receipt={...o.data(),id:o.id} as ExternalPostObservationDoc;
    if(post.text!==source.post.text||receipt.text_hash!==source.receipt.text_hash||receipt.target_account_id!==x.accountId||receipt.discovery_origin!=="account_keyword"||!verifyEvidenceSources([receipt],new Map([[post.id,post]]),now).verified.length)throw Error("Canonical source verification failed");
    expiry=Math.min(expiry,Date.parse(receipt.fetched_at)+30*86400000,Date.parse(receipt.created_at)+365*86400000);
-   evidence.push({id:post.id,url:post.url,author:post.author_handle,createdAt:receipt.created_at,fetchedAt:receipt.fetched_at,receiptId:receipt.id,textHash:receipt.text_hash,queryId:receipt.discovery_query_id,lane:receipt.discovery_mode,origin:receipt.discovery_origin,metrics:Object.fromEntries(Object.entries(receipt.metrics??{}).filter(([,v])=>v!==null&&v!==undefined)),observation:x.observation});
+   evidence.push({id:post.id,url:receipt.canonical_url,author:receipt.author_handle,createdAt:receipt.created_at,fetchedAt:receipt.fetched_at,receiptId:receipt.id,textHash:receipt.text_hash,queryId:receipt.discovery_query_id,lane:receipt.discovery_mode,origin:receipt.discovery_origin,metrics:Object.fromEntries(Object.entries(receipt.metrics??{}).filter(([,v])=>v!==null&&v!==undefined)),observation:x.observation});
   }
   for(const p of x.primarySources){const t=Date.parse(p.checkedAt);if(!Number.isFinite(t)||t>now||t<now-86400000)throw Error("Primary source observation is stale or future-dated");expiry=Math.min(expiry,t+72*3600000);}
   if(expiry<=now)throw Error("Editorial evidence expired");
