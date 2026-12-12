@@ -8,6 +8,8 @@ on:
       - feat/batch-opencode-draft-refill
     paths:
       - ".github/workflows/performance-learning-validation.yml"
+      - ".github/workflows/pattern-analysis.yml"
+      - ".github/workflows/legacy-cohort-analysis.yml"
       - "package.json"
       - "package-lock.json"
       - "scripts/analyze-patterns.ts"
@@ -47,6 +49,8 @@ on:
       - main
     paths:
       - ".github/workflows/performance-learning-validation.yml"
+      - ".github/workflows/pattern-analysis.yml"
+      - ".github/workflows/legacy-cohort-analysis.yml"
       - ".github/workflows/performance-snapshots.yml"
       - ".env.example"
       - "README.md"
