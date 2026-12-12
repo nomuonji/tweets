@@ -1,7 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { fetchThreadsPostInsights } from "@/lib/platforms/threads";
-import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, hasUsablePerformanceSnapshot, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
 import { getAccounts } from "@/lib/services/firestore.server";
 import type { AccountDoc, PostDoc, PostPerformanceSnapshot } from "@/lib/types";
 import type { PerformanceWindow } from "@/lib/performance-snapshots";
@@ -120,8 +120,9 @@ async function main() {
     if (post.platform !== "threads" || !eligibleAccounts.has(post.account_id)) {
       return false;
     }
-    // Skip already-captured windows before making any Meta API call.
-    return !post.performance_snapshots?.[window];
+    // Preserve valid checkpoints, including zero Views. An invalid or
+    // missing exposure can be replaced only inside the original age window.
+    return !hasUsablePerformanceSnapshot(post.created_at, post.performance_snapshots?.[window], window);
   });
 
   const counts = {
@@ -168,7 +169,7 @@ async function main() {
           counts.expiredDuringCapture += 1;
           return null;
         }
-        if (snapshot.metrics.impressions === null) {
+        if (!hasUsablePerformanceSnapshot(post.created_at, snapshot, window)) {
           // Do not mark the checkpoint complete when Meta did not return Views.
           // The next scheduled pass may retry while the age window is still open.
           counts.missingViews += 1;
@@ -209,7 +210,7 @@ async function main() {
         `- Eligible missing checkpoints: ${counts.eligible}`,
         `- Insights API requests: ${counts.attempted}`,
         `- Captured (24h / 72h): ${counts.captured24h} / ${counts.captured72h}`,
-        `- Captured without Views value: ${counts.missingViews}`,
+        `- Captured without valid Views value: ${counts.missingViews}`,
         `- Age window closed before/during request: ${counts.expiredBeforeCapture}/${counts.expiredDuringCapture}`,
         `- D1 documents written: ${counts.written}`,
         `- API failures: ${counts.failed}`,

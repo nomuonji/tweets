@@ -4,7 +4,7 @@ import "./test-owned-content-clicks";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
-import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot } from "@/lib/performance-snapshots";
 import type { PostMetrics } from "@/lib/types";
 
 const activeWithDiscoveryOff = {
@@ -272,3 +272,23 @@ void verifyAnalysisAdmissionBoundaries().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
+
+
+// A pre-existing but invalid checkpoint must not suppress a real in-window
+// acquisition. Measured zero is valid and must not trigger repeated API calls.
+for(const window of ["24h","72h"] as const){
+  const age=window==="24h"?24:72;
+  const created=createdAtForAge(age);
+  const valid=buildPerformanceSnapshotUpdate(created,metrics,"views",now)[window]!;
+  for(const impressions of [0,120]){
+    assert.equal(hasUsablePerformanceSnapshot(created,{...valid,metrics:{...valid.metrics,impressions}},window),true);
+  }
+  for(const impressions of [null,-1,NaN,Infinity]){
+    assert.equal(hasUsablePerformanceSnapshot(created,{...valid,metrics:{...valid.metrics,impressions}},window),false);
+  }
+  assert.equal(hasUsablePerformanceSnapshot(created,undefined,window),false);
+  assert.equal(hasUsablePerformanceSnapshot(created,{...valid,captured_at:"invalid"},window),false);
+  assert.equal(hasUsablePerformanceSnapshot(created,{...valid,captured_at:new Date(now.getTime()+6*3600000).toISOString()},window),false);
+  assert.equal(isPerformanceSnapshotDue(created,new Date(now.getTime()+6*3600000),window),false);
+}
+console.log("Invalid fixed-age checkpoint recovery eligibility passed.");

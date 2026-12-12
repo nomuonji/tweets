@@ -48,6 +48,19 @@ export function hasValidPerformanceSnapshotTime(
   return Boolean(snapshot && isPerformanceSnapshotDue(createdAt, new Date(snapshot.captured_at), window));
 }
 
+/** A checkpoint only blocks another capture when both its actual time and
+ * measured exposure are valid. A measured zero is not missing. */
+export function hasUsablePerformanceSnapshot(
+  createdAt: string,
+  snapshot: PostPerformanceSnapshot | undefined,
+  window: PerformanceWindow,
+): snapshot is PostPerformanceSnapshot {
+  return hasValidPerformanceSnapshotTime(createdAt, snapshot, window) &&
+    typeof snapshot.metrics?.impressions === "number" &&
+    Number.isFinite(snapshot.metrics.impressions) &&
+    snapshot.metrics.impressions >= 0;
+}
+
 export function buildPerformanceSnapshotUpdate(
   createdAt: string,
   metrics: PostMetrics,
