@@ -4,9 +4,9 @@
 // A rotation of this source secret requires reseeding envelopes before cutover.
 import { createCipheriv,createDecipheriv,hkdfSync,randomBytes } from "node:crypto";
 import type { AccountDoc } from "@/lib/types";
+import {openWithCompatibleKey} from "@/lib/d1/envelope-key-compat";
 const context="tweets-d1-publisher-credential-envelope-v1";
-function key(salt:Buffer){
-  const secret=process.env.FIREBASE_SERVICE_ACCOUNT;
+function key(salt:Buffer,secret=process.env.FIREBASE_SERVICE_ACCOUNT){
   if(!secret)throw Error("Publisher envelope key unavailable");
   return Buffer.from(hkdfSync("sha256",Buffer.from(secret,"utf8"),salt,context,32));
 }
@@ -20,7 +20,9 @@ export function sealCredential(accountId:string,value:NonNullable<AccountDoc["to
 export function openCredential(accountId:string,box:string):NonNullable<AccountDoc["token_meta"]>{
   const [v,s,i,t,p,extra]=box.split(".");
   if(v!=="v1"||!s||!i||!t||!p||extra)throw Error("Invalid credential envelope");
-  const decipher=createDecipheriv("aes-256-gcm",key(Buffer.from(s,"base64url")),Buffer.from(i,"base64url"));
-  decipher.setAAD(Buffer.from(context+":"+accountId));decipher.setAuthTag(Buffer.from(t,"base64url"));
-  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(p,"base64url")),decipher.final()]).toString("utf8"));
+  return openWithCompatibleKey(secret=>{
+    const decipher=createDecipheriv("aes-256-gcm",key(Buffer.from(s,"base64url"),secret),Buffer.from(i,"base64url"));
+    decipher.setAAD(Buffer.from(context+":"+accountId));decipher.setAuthTag(Buffer.from(t,"base64url"));
+    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(p,"base64url")),decipher.final()]).toString("utf8"));
+  });
 }
