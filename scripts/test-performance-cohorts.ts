@@ -113,11 +113,11 @@ assert.equal(fallback?.posts[0].metrics.impressions, 10);
 
 const early = snapshotPost("early");
 early.performance_snapshots!["72h"]!.captured_at = "2026-10-03T23:59:59.999Z";
-early.fetched_at = undefined;
+early.fetched_at = "";
 assert.equal(selectAgeMatchedCohort([early], 3), null);
 const invalid = snapshotPost("invalid-timestamp");
 invalid.performance_snapshots!["72h"]!.captured_at = "not-a-date";
-invalid.fetched_at = undefined;
+invalid.fetched_at = "";
 assert.equal(selectAgeMatchedCohort([invalid], 3), null);
 
 // 77h 59m 59.999s legitimately rounds to age_hours=78.00, but its
