@@ -12,6 +12,7 @@ class Reconciliation(unittest.TestCase):
   self.t="2026-12-11T00:00:00.000000000Z";self.h="a"*64
   for i in ("same","changed","deleted","absent"):
    self.db.execute("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",("history",i,'{}',self.h,self.t,self.t))
+  self.db.execute("INSERT INTO publisher_accounts VALUES(?,?,?,?,?,?,?,?)",("a",json.dumps({"platform":"threads","handle":"example","created_at":self.t}),"encrypted","r1",1,2,None,0))
   self.db.execute("UPDATE publisher_control SET mode='active',source_fence_verified=1")
   self.db.execute("INSERT INTO data_cutover VALUES(1,?,4,'pending')",(self.t,))
   self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("history","changed",'{"live":1}',"live",self.t,self.t))
