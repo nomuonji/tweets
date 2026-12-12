@@ -1,5 +1,4 @@
-import {getApps} from "firebase-admin/app";
-import {legacyAdminDb} from "@/lib/firebase/admin";
+import {getLegacySource} from "@/lib/firebase/legacy-source";
 import {d1Request,D1PublisherError} from "@/lib/services/d1-runtime-client";
 import {sourceEvidence,type RestDocument} from "@/lib/d1/reconciliation-codec";
 type Task={kind:"parent"|"collection"|"reverse";path:string;cursor:string};
@@ -18,7 +17,7 @@ function sourceBase(){
 let token:{access_token:string;expires_in:number}|undefined,tokenUntil=0;
 async function rest(resource:string,method:"GET"|"POST",params?:URLSearchParams,body?:unknown):Promise<Page>{
  if(!token||Date.now()>tokenUntil){
-  const credential=getApps()[0]?.options.credential;if(!credential)throw Error("source_credential_missing");
+  const {credential}=getLegacySource();
   token=await credential.getAccessToken();tokenUntil=Date.now()+Math.max(0,token.expires_in-60)*1000;
  }
  const url="https://firestore.googleapis.com/v1/"+resource+(params?"?"+params.toString():"");
@@ -37,7 +36,7 @@ async function main(){
  const reservation=await d1Request<{granted:boolean;quotaDay:string}>("migration/reserve-read-budget",{runId:RUN});
  if(!reservation.granted){console.log(JSON.stringify({event:"reconciliation_skipped",reason:"daily_source_reservation_used",day:reservation.quotaDay}));return;}
  const base=sourceBase();
- const reference=(name:string)=>{if(!name.startsWith(base+"/"))throw Error("cross_database_reference");return legacyAdminDb.doc(name.slice(base.length+1));};
+ const reference=(name:string)=>{if(!name.startsWith(base+"/"))throw Error("cross_database_reference");return getLegacySource().db.doc(name.slice(base.length+1));};
  const start=Date.now();
  while(sourceUnits+PAGE+1<=MAX_SOURCE&&docs<MAX_DOCS&&d1Writes<MAX_D1_WRITES&&d1Reads<MAX_D1_READS&&Date.now()-start<25*60000){
   const {task}=await d1Request<{task:Task|null}>("migration/reconcile/next",{runId:RUN});
