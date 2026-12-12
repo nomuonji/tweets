@@ -38,7 +38,8 @@ export async function reconciliationEndpoint(req,db,role){
   const path=new URL(req.url).pathname;
   if(path.endsWith("/next")){
    await prep(db,"INSERT OR IGNORE INTO reconciliation_init VALUES(1)").run();
-   const task=await first(db,"SELECT kind,path,cursor FROM reconciliation_tasks WHERE done=0 ORDER BY kind,path LIMIT 1");
+   const root=await first(db,"SELECT kind,path,cursor FROM reconciliation_tasks WHERE kind='parent' AND path='' AND done=0");
+   const task=root??await first(db,"SELECT kind,path,cursor FROM reconciliation_tasks WHERE done=0 ORDER BY kind,path LIMIT 1");
    return reply({task:task??null});
   }
   if(!path.endsWith("/page"))return reply({error:"not_found"},404);
@@ -48,7 +49,7 @@ export async function reconciliationEndpoint(req,db,role){
   if(kind==="collection"){
    const ids=new Set();
    for(const row of items){
-    if(!row||!validSegment(row.id)||ids.has(row.id)||!(row.revision===null&&row.created===null&&row.hash===null||validRevision(row.revision)&&validRevision(row.created)&&validHash(row.hash)))return reply({error:"invalid_source_row"},400);
+    if(!row||Object.keys(row).sort().join(",")!=="created,hash,id,revision"||!validSegment(row.id)||ids.has(row.id)||!(row.revision===null&&row.created===null&&row.hash===null||validRevision(row.revision)&&validRevision(row.created)&&validHash(row.hash)))return reply({error:"invalid_source_row"},400);
     ids.add(row.id);
    }
   }
@@ -83,7 +84,7 @@ export async function reconciliationEndpoint(req,db,role){
  }catch(e){
   const msg=String(e?.message??"");
   if(/quota|daily limit|rows (read|written) limit/i.test(msg))return reply({error:"reconciliation_d1_quota"},429);
-  if(/reconciliation_cursor_conflict|UNIQUE constraint/.test(msg))return reply({error:"reconciliation_cursor_conflict"},409);
+  if(/reconciliation_cursor_conflict|reconciliation_source_changed|UNIQUE constraint/.test(msg))return reply({error:"reconciliation_cursor_conflict"},409);
   return reply({error:"reconciliation_storage_error"},503);
  }
 }
