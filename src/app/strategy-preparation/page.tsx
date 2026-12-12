@@ -19,6 +19,7 @@ export default async function StrategyPreparationPage({ searchParams }: { search
       <header className="space-y-2">
         <p className="text-xs font-semibold tracking-widest text-primary">RESEARCH / PREPARATION</p>
         <h1 className="text-2xl font-bold">改善準備プール</h1>
+        <Link href="/account-evidence" className="inline-block text-sm text-primary underline">アカウント観測・分析DBを見る</Link>
         <p className="max-w-3xl text-sm leading-6 text-muted-foreground">市場・読者・キャラクター・投稿・商材の戦略仮説を、勝機を判断できるまで蓄積する。ここから本番への自動反映は行わない。レビュー申請も採用・公開の許可ではない。</p>
         <p className="text-sm text-muted-foreground">研究中 {items.filter(x => x.stage === "researching").length} · 保留 {items.filter(x => x.stage === "hold").length} · レビュー申請 {items.filter(x => x.stage === "review_requested").length} · 不採用 {items.filter(x => x.stage === "rejected").length}（表示中）</p>
       </header>
@@ -59,6 +60,7 @@ export default async function StrategyPreparationPage({ searchParams }: { search
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <p className="text-xs text-muted-foreground">{item.account_id} · 基準 v{item.baseline_character_version} · rev.{item.revision}</p>
+                <Link href={"/account-evidence?accountId="+encodeURIComponent(item.account_id)} className="text-xs text-primary underline">アカウント観測・分析</Link>
                 <h2 className="mt-1 text-lg font-semibold">{item.title}</h2>
                 <p className="text-xs text-muted-foreground">{rankById.get(item.id)?.state==="current" ? "研究順位 "+rankById.get(item.id)?.rank : "優先順位の再評価待ち"}</p>
               </div>

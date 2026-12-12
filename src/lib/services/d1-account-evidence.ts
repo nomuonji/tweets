@@ -1,0 +1,21 @@
+import {z} from "zod";
+import {headers} from "next/headers";
+import {d1Request} from "@/lib/services/d1-runtime-client";
+const line=(max:number)=>z.string().trim().min(1).max(max);
+export const evidencePlatform=z.enum(["threads","instagram","x","tiktok","youtube","facebook","other"]);
+export const evidenceHandle=z.string().trim().regex(/^@?[a-zA-Z0-9_.-]{1,200}$/).transform(v=>v.replace(/^@/,"").toLowerCase());
+const date=z.string().datetime({offset:true}).transform(v=>new Date(v).toISOString());
+export const evidenceId=z.string().regex(/^(obs|ana)_[a-f0-9]{64}$/);
+const common={platform:evidencePlatform,handle:evidenceHandle,observed_at:date,source:line(100),source_ref:line(1000),limitations:line(2000)};
+export const observationInput=z.object({...common,window_label:line(200),period_start:date.nullable(),period_end:date.nullable(),metrics:z.array(z.object({name:line(100),value:z.number().finite(),unit:line(40),scope:line(200)}).strict()).max(50),facts:z.array(line(2000)).max(30)}).strict();
+export const analysisInput=z.object({...common,observation_ids:z.array(evidenceId).min(1).max(30),findings:z.array(line(2000)).min(1).max(20),hypotheses:z.array(line(2000)).max(20),recommendations:z.array(line(2000)).max(20),counterevidence:z.array(line(2000)).max(20),next_test:z.array(line(2000)).max(20)}).strict();
+export const evidenceListInput={platform:evidencePlatform.optional(),handle:evidenceHandle.optional(),limit:z.number().int().min(1).max(50).default(20),cursor:evidenceId.optional()};
+export type EvidenceRecord={id:string;kind:"observation"|"analysis";platform:string;handle:string;account_id:string|null;observed_at:string;created_at:string;source:string;source_ref:string;limitations:string;quality:"reported"|"inferred";window_label?:string;period_start?:string|null;period_end?:string|null;metrics?:{name:string;value:number;unit:string;scope:string}[];facts?:string[];observation_ids?:string[];findings?:string[];hypotheses?:string[];recommendations?:string[];counterevidence?:string[];next_test?:string[];deployment_authorized:false};
+export type EvidencePage={items:EvidenceRecord[];nextCursor:string|null};
+type Filter={platform?:string;handle?:string;limit:number;cursor?:string};
+async function request<T>(action:string,body:unknown){const token=headers().get("x-vercel-oidc-token");if(!token)throw Error("Account evidence workload identity unavailable");return d1Request<T>("account-evidence/"+action,body,token);}
+export const saveAccountObservation=(input:unknown)=>request<{item:EvidenceRecord;replayed?:boolean}>("save-observation",observationInput.parse(input));
+export const saveAccountAnalysis=(input:unknown)=>request<{item:EvidenceRecord;replayed?:boolean}>("save-analysis",analysisInput.parse(input));
+export const listAccountObservations=(input:Filter)=>request<EvidencePage>("list-observations",input);
+export const listAccountAnalyses=(input:Filter)=>request<EvidencePage>("list-analyses",input);
+export const getStrategyEvidence=(accountId:string,limit:number)=>request<{account:{id:string;platform:string;handle:string;character_version:number};observations:EvidencePage;analyses:EvidencePage;notice:string;deployment_authorized:false}>("strategy-evidence",{accountId,limit});
