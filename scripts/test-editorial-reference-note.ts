@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { saveEditorialReferenceNote,getEditorialReferenceNote,getEditorialNoteWork,editorialNoteSchema } from "../src/lib/services/editorial-reference-note";
+import { adminDb } from "../src/lib/firebase/admin";
+const now=Date.now(),t=new Date(now-60000).toISOString(),accountId="threads_test",fp="a".repeat(64);
+const post={id:"p",platform:"x",platform_post_id:"1",text:"Original observation",url:"https://x.com/a/status/1",author_handle:"a",engagement_rate:0.1,discovery_query_id:"q",search_keyword:"test",discovery_origin:"account_keyword",metrics:{likes:0,views:null}};
+const receipt={id:"r",external_post_id:"p",platform:"x",platform_post_id:"1",canonical_url:post.url,author_handle:"a",text_hash:createHash("sha256").update(post.text).digest("hex"),created_at:t,fetched_at:t,search_keyword:"test",discovery_query_id:"q",discovery_origin:"account_keyword",discovery_mode:"Top",source_type:"account_keyword_query",target_account_id:accountId,run_id:"run",collector_version:"external-discovery-v2",metrics:{likes:0,views:null}};
+const rows=new Map<string,any>([["accounts/"+accountId,{platform:"threads",autoPostEnabled:true,character_version:2,concept:"fixture"}],["buzz_replenishment_work/"+accountId,{fingerprint:fp,characterVersion:2,research:{sources:[{evidenceRole:"topic_source",post,receipt}]}}],["external_posts/p",post],["external_post_observations/r",receipt],["buzz_editorial_briefs/"+accountId,{schemaVersion:1,characterVersion:1,bundles:[{id:"strict",sentinel:"keep"}],lightweightNotes:[]}]]);
+const snap=(key:string)=>({id:key.split("/").pop(),exists:rows.has(key),data:()=>rows.get(key),get:(field:string)=>field.split(".").reduce((a,b)=>a?.[b],rows.get(key))});
+const store={collection:(p:string)=>({doc:(id:string)=>({key:p+"/"+id,get:async()=>snap(p+"/"+id)})}),runTransaction:async(fn:any)=>fn({get:async(r:any)=>snap(r.key),update:(r:any,v:any)=>rows.set(r.key,{...rows.get(r.key),...v}),create:(r:any,v:any)=>{assert(!rows.has(r.key));rows.set(r.key,v)}})} as unknown as typeof adminDb;
+const input={accountId,characterVersion:2,workFingerprint:fp,sourceRefs:[{postId:"p",receiptId:"r"}],observation:"Concrete work situation",angle:"Distinct new question",readerHypothesis:"Reader may recognize the situation",limits:"Single observation only",consumerModelNonuseReason:"No matching model"};
+async function main(){
+ assert.equal(editorialNoteSchema.safeParse({...input,sourceRefs:[]}).success,false);
+ assert.equal(editorialNoteSchema.safeParse({...input,consumerModelNonuseReason:""}).success,false);
+ const work=await getEditorialNoteWork(accountId,store);assert.equal(work.work?.sources.length,1);assert.equal(work.briefCharacterVersion,1);
+ await assert.rejects(saveEditorialReferenceNote({...input,workFingerprint:"b".repeat(64)},store,now),/fingerprint/);
+ rows.set("external_post_observations/r",{...receipt,target_account_id:"other"});
+ await assert.rejects(saveEditorialReferenceNote(input,store,now),/verification/);
+ rows.set("external_post_observations/r",receipt);
+ rows.set("external_posts/p",{...post,metrics:{likes:99,views:123}});
+ const saved=await saveEditorialReferenceNote(input,store,now);
+ assert.equal(saved.note.status,"reference_only");assert.equal(saved.note.characterVersion,2);assert.equal(rows.get("buzz_editorial_briefs/"+accountId).characterVersion,1);
+ assert.equal(saved.replayed,false);
+ assert.equal((await saveEditorialReferenceNote(input,store,now)).replayed,true);
+ assert.deepEqual((saved.note.sourceEvidence?.[0] as {metrics:Record<string,unknown>})?.metrics,{likes:0});
+ assert.deepEqual(rows.get("buzz_editorial_briefs/"+accountId).bundles,[{id:"strict",sentinel:"keep"}]);
+ assert.equal((await getEditorialReferenceNote(accountId,saved.noteId,store)).found,true);
+ await assert.rejects(saveEditorialReferenceNote({...input,angle:"Other angle"},store,now),/Existing source/);
+ const primary={...input,sourceRefs:[],primarySources:[{url:"https://example.org/official",checkedAt:t,verifiedFacts:"Agent read fact",limits:"One source"}],angle:"Primary angle"};
+ const second=await saveEditorialReferenceNote(primary,store,now);
+ assert.equal(("primarySourceVerification" in second.note ? second.note.primarySourceVerification : null),"agent_reported_not_server_fetched");
+ await assert.rejects(saveEditorialReferenceNote({...primary,angle:"Third angle",primarySources:[{...primary.primarySources[0],url:"https://example.org/other"}]},store,now),/Two active/);
+ assert.equal(rows.get("buzz_editorial_briefs/"+accountId).lightweightNotes.length,2);
+ console.log("Editorial note: canonical source, stale work, cross-account rejection, bounded notes, immutable bundles, exact readback.");
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});
