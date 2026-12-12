@@ -73,14 +73,14 @@ export interface DraftProvenance {
 export interface PatternStat {
   structure: string;
   count: number;
-  avgEngagementRate: number;
-  medianEngagementRate: number;
+  avgEngagementRate: number | null;
+  medianEngagementRate: number | null;
   /** Median exposure at a fixed post-age checkpoint (not lifetime totals). */
   medianImpressions?: number | null;
   totalImpressions: number;
-  totalLikes: number;
-  totalReplies: number;
-  totalReposts: number;
+  totalLikes: number | null;
+  totalReplies: number | null;
+  totalReposts: number | null;
 }
 
 export interface PatternAnalysis {
@@ -428,7 +428,11 @@ export interface PromoReplyDoc {
   error?: string;
 }
 
+export type ReactionCounter = "likes" | "replies" | "reposts_or_rethreads" | "quotes";
 export interface PostMetrics {
+  /** Missing requested counters; absent metadata means historical/unknown coverage.
+   * Numeric fields retain compatibility placeholders, not observed zeros. */
+  reaction_counters_missing?: ReactionCounter[];
   impressions: number | null;
   likes: number;
   replies: number;

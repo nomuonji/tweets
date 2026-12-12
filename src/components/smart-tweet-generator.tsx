@@ -57,7 +57,7 @@ type ExternalContextPost = {
 type PatternStatSummary = {
   structure: string;
   count: number;
-  avgEngagementRate: number;
+  avgEngagementRate: number | null;
 };
 
 type PromoContext = {
@@ -433,7 +433,7 @@ setContextPosts([]);
                 >
                   <span className="min-w-0 truncate">{stat.structure}</span>
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {stat.count}投稿・{(stat.avgEngagementRate * 100).toFixed(2)}%
+                    {stat.count}投稿・{stat.avgEngagementRate == null ? "反応率不明" : `${(stat.avgEngagementRate * 100).toFixed(2)}%`}
                   </span>
                 </li>
               ))}

@@ -76,7 +76,7 @@ export type GenerationBrief = {
     structure: string;
     count: number;
     medianImpressions: number;
-    medianEngagementRate: number;
+    medianEngagementRate: number | null;
   }>;
   avoid: { recentPosts: string[]; openDrafts: string[] };
   rules: string[];

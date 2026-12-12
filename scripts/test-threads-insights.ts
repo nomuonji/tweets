@@ -13,6 +13,7 @@ const parsed = parseThreadsPostInsights({
 });
 assert.deepEqual(parsed, {
   impressions: 842,
+  reaction_counters_missing: [],
   likes: 31,
   replies: 4,
   reposts_or_rethreads: 2,
@@ -39,3 +40,13 @@ assert.deepEqual(resolveThreadsOAuthScopes(""), [
 ]);
 
 console.log("Threads Insights parsing and OAuth scope tests passed.");
+
+const partial = parseThreadsPostInsights({data:[
+  {name:"views",period:"lifetime",values:[{value:100}],title:"",description:"",id:"v"},
+  {name:"likes",period:"lifetime",values:[{value:0}],title:"",description:"",id:"l"},
+  {name:"replies",period:"lifetime",values:[{value:-1}],title:"",description:"",id:"r"},
+]});
+assert.equal(partial.impressions,100);
+assert.equal(partial.likes,0);
+assert.deepEqual(partial.reaction_counters_missing,["replies","reposts_or_rethreads","quotes"]);
+console.log("Threads partial reaction coverage regression passed.");

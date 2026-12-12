@@ -83,6 +83,7 @@ export function buildPerformanceSnapshotUpdate(
       exposure_metric: exposureMetric,
       metrics: {
         impressions: metrics.impressions ?? null,
+        ...(metrics.reaction_counters_missing !== undefined ? {reaction_counters_missing: metrics.reaction_counters_missing} : {}),
         likes: metrics.likes ?? 0,
         replies: metrics.replies ?? 0,
         reposts_or_rethreads: metrics.reposts_or_rethreads ?? 0,

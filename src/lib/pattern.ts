@@ -9,8 +9,8 @@ export interface PostPattern {
 export interface PatternStat {
   structure: string;
   count: number;
-  avgEngagementRate: number;
-  medianEngagementRate: number;
+  avgEngagementRate: number | null;
+  medianEngagementRate: number | null;
   medianImpressions: number;
   /** Same-account, same-age exposure median for this structure / account median. */
   medianExposureLift?: number | null;
@@ -19,9 +19,9 @@ export interface PatternStat {
   /** Count of posts observed at >=3x the account baseline (screening only). */
   outliersAtLeast3x?: number;
   totalImpressions: number;
-  totalLikes: number;
-  totalReplies: number;
-  totalReposts: number;
+  totalLikes: number | null;
+  totalReplies: number | null;
+  totalReposts: number | null;
 }
 
 export interface PatternAnalysis {
@@ -50,6 +50,7 @@ export function engagementRate(metrics: PostMetrics): number | null {
   ) {
     return null;
   }
+  if (metrics.reaction_counters_missing?.some(k => k !== "quotes")) return null;
   const interactions =
     (metrics.likes ?? 0) +
     (metrics.replies ?? 0) * 2 +
@@ -120,25 +121,24 @@ export function computePatternAnalysis(
   const groups = new Map<
     string,
     Array<{
-      rate: number;
+      rate: number | null;
       impressions: number;
-      likes: number;
-      replies: number;
-      reposts: number;
+      likes: number | null;
+      replies: number | null;
+      reposts: number | null;
     }>
   >();
 
   for (const post of measuredPosts) {
     const rate = engagementRate(post.metrics);
-    if (rate === null) continue;
     const key = extractPattern(post.text).structure;
     const group = groups.get(key) ?? [];
     group.push({
       rate,
       impressions: post.metrics.impressions as number,
-      likes: post.metrics.likes ?? 0,
-      replies: post.metrics.replies ?? 0,
-      reposts: post.metrics.reposts_or_rethreads ?? 0,
+      likes: post.metrics.reaction_counters_missing?.includes("likes") ? null : post.metrics.likes ?? 0,
+      replies: post.metrics.reaction_counters_missing?.includes("replies") ? null : post.metrics.replies ?? 0,
+      reposts: post.metrics.reaction_counters_missing?.includes("reposts_or_rethreads") ? null : post.metrics.reposts_or_rethreads ?? 0,
     });
     groups.set(key, group);
   }
@@ -153,13 +153,15 @@ export function computePatternAnalysis(
     ([structure, group]) => {
       const groupImpressions = group.map((item) => item.impressions);
       const groupMedian = median(groupImpressions);
+      const rates = group.map(item=>item.rate).filter((rate):rate is number=>rate!==null);
+      const total = (key: "likes"|"replies"|"reposts") => group.some(item=>item[key]===null) ? null : group.reduce((sum,item)=>sum+item[key]!,0);
       const validBaseline = accountMedianImpressions !== null && accountMedianImpressions > 0;
       return {
         structure,
         count: group.length,
         avgEngagementRate:
-          group.reduce((sum, item) => sum + item.rate, 0) / group.length,
-        medianEngagementRate: median(group.map((item) => item.rate)),
+          rates.length ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length : null,
+        medianEngagementRate: rates.length ? median(rates) : null,
         medianImpressions: groupMedian,
         medianExposureLift: validBaseline ? groupMedian / accountMedianImpressions : null,
         maxExposureLift: validBaseline ? Math.max(...groupImpressions) / accountMedianImpressions : null,
@@ -167,9 +169,9 @@ export function computePatternAnalysis(
           ? groupImpressions.filter((value) => value >= accountMedianImpressions * 3).length
           : 0,
         totalImpressions: group.reduce((sum, item) => sum + item.impressions, 0),
-        totalLikes: group.reduce((sum, item) => sum + item.likes, 0),
-        totalReplies: group.reduce((sum, item) => sum + item.replies, 0),
-        totalReposts: group.reduce((sum, item) => sum + item.reposts, 0),
+        totalLikes: total("likes"),
+        totalReplies: total("replies"),
+        totalReposts: total("reposts"),
       };
     },
   );
@@ -186,7 +188,7 @@ export function computePatternAnalysis(
     patterns: patterns.sort(
       (a, b) =>
         b.medianImpressions - a.medianImpressions ||
-        b.medianEngagementRate - a.medianEngagementRate,
+        (b.medianEngagementRate ?? -1) - (a.medianEngagementRate ?? -1),
     ),
     analyzedPosts: measuredPosts.length,
     updatedAt: new Date().toISOString(),

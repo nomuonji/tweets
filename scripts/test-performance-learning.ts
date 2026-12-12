@@ -292,3 +292,24 @@ for(const window of ["24h","72h"] as const){
   assert.equal(isPerformanceSnapshotDue(created,new Date(now.getTime()+6*3600000),window),false);
 }
 console.log("Invalid fixed-age checkpoint recovery eligibility passed.");
+
+import {observedReactions,bindTacticalObservations} from "@/lib/tactical-study";
+const partialMetrics:PostMetrics={...metrics,impressions:100,likes:0,replies:0,reposts_or_rethreads:0,reaction_counters_missing:["replies"]};
+const partialSnapshot=buildPerformanceSnapshotUpdate(createdAtForAge(72),partialMetrics,"views",now)["72h"]!;
+assert.deepEqual(partialSnapshot.metrics.reaction_counters_missing,["replies"]);
+assert.equal(observedReactions(partialSnapshot.metrics),null);
+assert.equal(engagementRate(partialSnapshot.metrics),null);
+assert.equal(observedReactions({...partialSnapshot.metrics,reaction_counters_missing:[]}),0);
+const partialRows=bindTacticalObservations([{id:"partial",account_id:"a",character_version:1,text:"観察",created_at:createdAtForAge(72),performance_snapshots:{"72h":partialSnapshot}}],"a",1,[{post_id:"partial",arm:"control"}]);
+assert.equal(partialRows[0].impressions,100);
+assert.equal(partialRows[0].reactions,null);
+const partialPattern=computePatternAnalysis([{text:"観察",metrics:partialSnapshot.metrics}],"a");
+assert.equal(partialPattern.analyzedPosts,1);
+assert.equal(partialPattern.patterns[0].medianImpressions,100);
+assert.equal(partialPattern.patterns[0].medianEngagementRate,null);
+assert.equal(partialPattern.patterns[0].totalReplies,null);
+assert.equal(partialPattern.patterns[0].totalLikes,0);
+const mixedPattern=computePatternAnalysis([{text:"観察",metrics:partialSnapshot.metrics},{text:"観察",metrics:{...metrics,impressions:100,reaction_counters_missing:[]}}],"a");
+assert.equal(mixedPattern.patterns[0].count,2);
+assert.equal(mixedPattern.patterns[0].avgEngagementRate,engagementRate({...metrics,impressions:100}));
+console.log("Partial reaction coverage survives snapshot and tactical/pattern aggregation.");
