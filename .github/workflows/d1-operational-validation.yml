@@ -35,6 +35,8 @@ on:
       - "scripts/test-d1-reconciliation.py"
       - "scripts/test-d1-reconciliation-codec.ts"
       - "src/lib/d1/**"
+      - "scripts/test-d1-publisher-runtime.ts"
+      - "src/lib/services/d1-*.ts"
       - ".github/workflows/d1-operational-validation.yml"
   push:
     branches: [main]
