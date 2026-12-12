@@ -1,4 +1,5 @@
 import {compileDocumentQuery,pathOk,idOk} from "./document-query.mjs";
+import {isWriterPriority} from "./writer-budget-priority.mjs";
 import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,emitUsage,readBudgetStatus} from "./read-budget.mjs";
 const reply=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"}});
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
@@ -8,7 +9,7 @@ const enc=new TextEncoder();
 async function digest(s){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(s))),x=>x.toString(16).padStart(2,"0")).join("");}
 async function parse(req){const text=await req.text();if(enc.encode(text).length>1300000)throw Error("body_limit");return JSON.parse(text);}
 export async function dataEndpoint(req,db,role){
-  if(!["source","scheduler","migration","validation","data","refresh"].includes(role))return reply({error:"forbidden"},403);
+  if(!["source","scheduler","migration","validation","data","relay","refresh"].includes(role))return reply({error:"forbidden"},403);
   const path=new URL(req.url).pathname;
   try{
     const control=await first(db,"SELECT mode,epoch FROM data_store_control WHERE id=1");
@@ -17,7 +18,7 @@ export async function dataEndpoint(req,db,role){
     if(req.method!=="POST")return reply({error:"method_not_allowed"},405);
     const b=await parse(req);
     if(path.endsWith("/query")){
-      if(!["source","scheduler","validation","migration","data","refresh"].includes(role))return reply({error:"forbidden"},403);
+      if(!["source","scheduler","validation","migration","data","relay","refresh"].includes(role))return reply({error:"forbidden"},403);
       const shadow=b.shadow===true;
       if(!shadow&&control.mode!=="active")return reply({error:"data_store_not_active"},409);
       // Only validation/migration can inspect the incomplete shadow through
@@ -25,7 +26,7 @@ export async function dataEndpoint(req,db,role){
       if(shadow&&!["validation","migration"].includes(role))return reply({error:"forbidden"},403);
       const q=compileDocumentQuery(b,shadow?"document_shadow":"data_live_documents");
       const budgeted=isBudgeted(role,"query",b.collectionPath);
-      const reservation=budgeted?await reserveReadBudget(db):null;
+      const reservation=budgeted?await reserveReadBudget(db,new Date(),isWriterPriority(role,"query",b)):null;
       if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted"},429);
       const results=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,q.sql,...q.params)]);
       const usage=batchUsage(results);
@@ -41,7 +42,7 @@ export async function dataEndpoint(req,db,role){
       emitUsage(role,"get",b.collectionPath,batchUsage(result));
       return reply({generation:result[0].results[0].generation,row:result[1].results[0]??null});
     }
-    if(path.endsWith("/commit")&&["source","scheduler","data","refresh"].includes(role)){
+    if(path.endsWith("/commit")&&["source","scheduler","data","relay","refresh"].includes(role)){
       if(control.mode!=="active"||!ID.test(b.id??"")||b.epoch!==control.epoch||!b.checks||!Array.isArray(b.checks.collections)||!Array.isArray(b.checks.documents)||!Array.isArray(b.mutations)||b.mutations.length>400||b.checks.collections.length>100||b.checks.documents.length>1000)return reply({error:"invalid_commit"},400);
       for(const c of b.checks.collections)if(!pathOk(c.path)||!Number.isSafeInteger(c.generation)||c.generation<0)return reply({error:"invalid_check"},400);
       for(const c of b.checks.documents)if(!pathOk(c.path)||!idOk(c.id)||(c.revision!==null&&typeof c.revision!=="string"))return reply({error:"invalid_check"},400);
@@ -58,7 +59,7 @@ export async function dataEndpoint(req,db,role){
       if(prior)return reply({ok:prior.digest===hash,replayed:true},prior.digest===hash?200:409);
       const mutations=JSON.stringify(b.mutations),checks=JSON.stringify(b.checks),now=new Date().toISOString();
       const budgeted=isBudgeted(role,"commit");
-      const reservation=budgeted?await reserveReadBudget(db):null;
+      const reservation=budgeted?await reserveReadBudget(db,new Date(),isWriterPriority(role,"commit",b)):null;
       if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted"},429);
       const results=await db.batch([
         prep(db,"INSERT INTO data_commit_guards VALUES(?,?,?,?)",b.id,b.epoch,checks,mutations),
