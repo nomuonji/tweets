@@ -57,7 +57,7 @@ export async function saveEditorialReferenceNote(input:unknown,store=adminDb,now
   const sources:WorkSource[]=Array.isArray(w.get("research.sources"))?w.get("research.sources"):[];
   const evidence:Array<{id:string;url:string;author:string;createdAt:string;fetchedAt:string;receiptId:string;textHash:string;queryId:string;lane:string;origin:string;metrics:Record<string,unknown>;observation:string}>=[]; let expiry=now+72*3600000;
   for(const r of x.sourceRefs){
-   const source=sources.find((s:any)=>s.evidenceRole==="topic_source"&&s.post?.id===r.postId&&s.receipt?.id===r.receiptId);
+   const source=sources.find((s:WorkSource)=>s.evidenceRole==="topic_source"&&s.post?.id===r.postId&&s.receipt?.id===r.receiptId);
    if(!source)throw Error("Source not in current topic evidence");
    const p=await tx.get(store.collection("external_posts").doc(r.postId));
    const o=await tx.get(store.collection("external_post_observations").doc(r.receiptId));
