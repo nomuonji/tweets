@@ -4,7 +4,7 @@ import "./test-owned-content-clicks";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
-import { buildPerformanceSnapshotUpdate } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
 import type { PostMetrics } from "@/lib/types";
 
 const activeWithDiscoveryOff = {
@@ -92,6 +92,34 @@ assert.deepEqual(
   buildPerformanceSnapshotUpdate("not-a-date", metrics, "views", now),
   {},
 );
+
+// Reproduce the missed legacy JST timestamp and exact lower-age boundary.
+// The original six-hour UTC string filter misses an equivalent +09:00 time.
+const clock = new Date("2026-12-12T12:00:00.000Z");
+const oldFrom = "2026-12-11T06:00:00.000Z";
+const oldUntil = "2026-12-11T12:00:00.000Z";
+const jst = "2026-12-11T19:00:00+09:00";
+assert.equal(jst >= oldFrom && jst < oldUntil, false);
+const bounds = performanceSnapshotCandidateBounds(clock, "24h");
+const withinCandidateRange = (s: string) => s >= bounds.from && s < bounds.until;
+for (const s of [
+  "2026-12-11T10:00:00Z",
+  jst,
+  "2026-12-12T00:00:00+14:00",
+  "2026-12-10T20:00:00-14:00",
+  "2026-12-11T12:00:00Z",
+  "2026-12-12T02:00:00+14:00",
+]) {
+  assert.equal(withinCandidateRange(s), true, s);
+  assert.equal(isPerformanceSnapshotDue(s, clock, "24h"), true, s);
+}
+for (const s of ["2026-12-11T15:00:00+09:00", "2026-12-11T12:00:01Z", "2026-12-12T12:00:00Z", "invalid"]) {
+  assert.equal(isPerformanceSnapshotDue(s, clock, "24h"), false, s);
+}
+assert.equal(isPerformanceSnapshotDue("2026-12-09T21:00:00+09:00", clock, "72h"), true);
+const justInTime = "2026-12-11T06:00:01Z";
+assert.ok(buildPerformanceSnapshotUpdate(justInTime, metrics, "views", clock)["24h"]);
+assert.equal(buildPerformanceSnapshotUpdate(justInTime, metrics, "views", new Date(clock.getTime()+2000))["24h"], undefined);
 
 const makePost = (
   text: string,

@@ -1,19 +1,12 @@
-import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
 import { isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { fetchThreadsPostInsights } from "@/lib/platforms/threads";
-import { buildPerformanceSnapshotUpdate } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
 import { getAccounts } from "@/lib/services/firestore.server";
 import type { AccountDoc, PostDoc, PostPerformanceSnapshot } from "@/lib/types";
 import type { PerformanceWindow } from "@/lib/performance-snapshots";
 
-const WINDOWS: Record<
-  PerformanceWindow,
-  { startAgeHours: number; endAgeHours: number }
-> = {
-  "24h": { startAgeHours: 24, endAgeHours: 30 },
-  "72h": { startAgeHours: 72, endAgeHours: 78 },
-};
+const MAX_CANDIDATES_PER_WINDOW = 500;
 
 // A short age-window query, not a historical collection scan. In normal use
 // this is a small fraction of the post collection for the connected accounts.
@@ -33,27 +26,29 @@ type SnapshotWrite = {
 };
 
 async function fetchDuePosts(
-  now: DateTime,
+  now: Date,
   window: PerformanceWindow,
 ): Promise<DuePost[]> {
-  const bounds = WINDOWS[window];
-  const from = now.minus({ hours: bounds.endAgeHours }).toISO()!;
-  const until = now.minus({ hours: bounds.startAgeHours }).toISO()!;
+  const { from, until } = performanceSnapshotCandidateBounds(now, window);
 
-  // created_at is the only queried field, so this uses Firestore's built-in
-  // single-field index and does not require a composite-index deployment.
+  // Use the existing created_at index for a bounded candidate selection.
+  // Exact elapsed age is evaluated below, independent of timezone spelling.
   const snapshot = await adminDb
     .collection("posts")
     .where("created_at", ">=", from)
     .where("created_at", "<", until)
     .orderBy("created_at", "asc")
+    .limit(MAX_CANDIDATES_PER_WINDOW + 1)
     .get();
 
+  if (snapshot.size > MAX_CANDIDATES_PER_WINDOW) {
+    throw new Error(`Performance snapshot candidate limit exceeded for ${window}; no silent truncation`);
+  }
   return snapshot.docs.map((doc) => ({
     ref: doc.ref,
     post: { id: doc.id, ...doc.data() } as PostDoc,
     window,
-  }));
+  })).filter(({ post }) => isPerformanceSnapshotDue(post.created_at, now, window));
 }
 
 async function mapWithConcurrency<T, R>(
@@ -102,12 +97,11 @@ async function commitSnapshotWrites(writes: SnapshotWrite[]): Promise<number> {
 }
 
 async function main() {
-  const now = DateTime.utc();
-  const [allAccounts, due24h, due72h] = await Promise.all([
-    getAccounts(),
-    fetchDuePosts(now, "24h"),
-    fetchDuePosts(now, "72h"),
-  ]);
+  const now = new Date();
+  const allAccounts = await getAccounts();
+  // Sequential reads avoid holding two 50k D1 reservations simultaneously.
+  const due24h = await fetchDuePosts(now, "24h");
+  const due72h = await fetchDuePosts(now, "72h");
 
   const eligibleAccounts = new Map<string, AccountDoc>(
     allAccounts
@@ -138,6 +132,8 @@ async function main() {
     captured24h: 0,
     captured72h: 0,
     missingViews: 0,
+    expiredBeforeCapture: 0,
+    expiredDuringCapture: 0,
     failed: 0,
     written: 0,
   };
@@ -148,6 +144,10 @@ async function main() {
     async ({ ref, post, window }): Promise<SnapshotWrite | null> => {
       const account = eligibleAccounts.get(post.account_id);
       if (!account) return null;
+      if (!isPerformanceSnapshotDue(post.created_at, new Date(), window)) {
+        counts.expiredBeforeCapture += 1;
+        return null;
+      }
 
       counts.attempted += 1;
       try {
@@ -159,12 +159,15 @@ async function main() {
           post.created_at,
           metrics,
           "views",
-          now.toJSDate(),
+          new Date(),
         )[window];
 
-        // A boundary race or malformed timestamp should not be persisted as a
-        // checkpoint for the wrong age. The next scheduled run can retry.
-        if (!snapshot) return null;
+        // Timestamp the actual response, not the beginning of the job.
+        // If the fixed-age window closed during the request, leave it missing.
+        if (!snapshot) {
+          counts.expiredDuringCapture += 1;
+          return null;
+        }
         if (snapshot.metrics.impressions === null) {
           // Do not mark the checkpoint complete when Meta did not return Views.
           // The next scheduled pass may retry while the age window is still open.
@@ -207,6 +210,7 @@ async function main() {
         `- Insights API requests: ${counts.attempted}`,
         `- Captured (24h / 72h): ${counts.captured24h} / ${counts.captured72h}`,
         `- Captured without Views value: ${counts.missingViews}`,
+        `- Age window closed before/during request: ${counts.expiredBeforeCapture}/${counts.expiredDuringCapture}`,
         `- D1 documents written: ${counts.written}`,
         `- API failures: ${counts.failed}`,
         "",
