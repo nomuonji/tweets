@@ -1,4 +1,6 @@
 import { DateTime } from "luxon";
+import { appendFileSync } from "node:fs";
+import { isDiscoveryD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
 import { adminDb } from "@/lib/firebase/admin";
 import { getAccounts } from "@/lib/services/firestore.server";
 import { isDiscoveryEnabled } from "@/lib/account-gates";
@@ -101,6 +103,7 @@ async function main() {
         }
         break;
       } catch (error) {
+        if (isDiscoveryD1AdmissionBlocked(error)) throw error;
         const message = error instanceof Error ? error.message : String(error);
         errors.push(`blind_discovery: ${message}`);
         providerRateLimited = isProvider429(error);
@@ -147,6 +150,7 @@ async function main() {
           break;
         }
       } catch (error) {
+        if (isDiscoveryD1AdmissionBlocked(error)) throw error;
         const message = error instanceof Error ? error.message : String(error);
         errors.push(`${account.handle}: ${message}`);
         providerRateLimited = isProvider429(error);
@@ -193,6 +197,9 @@ async function main() {
       throw new Error(`Unified discovery completed with ${errors.length} source error(s): ${errors.join(" | ")}`);
     }
   } catch (error) {
+    // No new D1 writes after an explicit admission rejection. The existing
+    // lease expires normally; do not mask the blocker with another commit.
+    if (isDiscoveryD1AdmissionBlocked(error)) throw error;
     const failedAt = DateTime.utc().toISO()!;
     await runRef.set({
       status: "failed",
@@ -217,6 +224,9 @@ async function main() {
 }
 
 main().catch((error) => {
+  if (isDiscoveryD1AdmissionBlocked(error) && process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, "d1_admission_blocked=true\n");
+  }
   console.error("[Discovery] Unified pipeline failed:", error);
   process.exit(1);
 });
