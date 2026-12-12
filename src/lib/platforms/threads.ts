@@ -269,7 +269,7 @@ function getInsightValue(item: ThreadsItem, name: "views" | "impressions" | "lik
     return null;
   }
   const value = metricData.values[0].value;
-  return typeof value === 'number' ? value : null;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function mapMetrics(item: ThreadsItem): PostMetrics {
@@ -279,11 +279,14 @@ function mapMetrics(item: ThreadsItem): PostMetrics {
   const replies = getInsightValue(item, "replies");
   const reposts = getInsightValue(item, "reposts");
 
+  const valid = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+  const reactionValues = {likes: likes ?? valid(item.like_count), replies: replies ?? valid(item.reply_count), reposts_or_rethreads: reposts ?? valid(item.repost_count)};
   return {
     impressions: views ?? impressions ?? null,
-    likes: likes ?? item.like_count ?? 0,
-    replies: replies ?? item.reply_count ?? 0,
-    reposts_or_rethreads: reposts ?? item.repost_count ?? 0,
+    reaction_counters_missing: (Object.keys(reactionValues) as (keyof typeof reactionValues)[]).filter(key => reactionValues[key] === null),
+    likes: reactionValues.likes ?? 0,
+    replies: reactionValues.replies ?? 0,
+    reposts_or_rethreads: reactionValues.reposts_or_rethreads ?? 0,
     quotes: undefined,
     link_clicks: undefined,
   };
@@ -297,19 +300,20 @@ export function parseThreadsPostInsights(response: {
   ): number | null => {
     const metric = response.data?.find((item) => item.name === name);
     const number = metric?.values?.[0]?.value;
-    return typeof number === "number" && Number.isFinite(number)
+    return typeof number === "number" && Number.isFinite(number) && number >= 0
       ? number
       : null;
   };
 
+  const reactions = {likes:value("likes"), replies:value("replies"), reposts_or_rethreads:value("reposts"), quotes:value("quotes")};
   return {
-    // Threads reports Views, not Impressions. The checkpoint stores the
-    // distinction explicitly as exposure_metric="views".
+    // Threads reports Views, not Impressions.
     impressions: value("views"),
-    likes: value("likes") ?? 0,
-    replies: value("replies") ?? 0,
-    reposts_or_rethreads: value("reposts") ?? 0,
-    quotes: value("quotes") ?? 0,
+    reaction_counters_missing: (Object.keys(reactions) as (keyof typeof reactions)[]).filter(key=>reactions[key]===null),
+    likes: reactions.likes ?? 0,
+    replies: reactions.replies ?? 0,
+    reposts_or_rethreads: reactions.reposts_or_rethreads ?? 0,
+    quotes: reactions.quotes ?? 0,
     link_clicks: null,
   };
 }
