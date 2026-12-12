@@ -40,3 +40,13 @@ export async function settleReadBudget(db,reservation,usage){
 export function emitUsage(role,operation,path,usage){
   console.log(JSON.stringify({event:"d1_data_usage",role,operation,collection:typeof path==="string"?path.split("/")[0]:null,...usage}));
 }
+
+/** Read-only application admission state, not provider billing or actual rows. */
+export async function readBudgetStatus(db,now=new Date()){
+  const day=now.toISOString().slice(0,10);
+  const row=await db.prepare("SELECT charged_rows,admitted_requests FROM data_read_budget WHERE quota_day=?").bind(day).first();
+  const charged=row?.charged_rows??0, requests=row?.admitted_requests??0;
+  if(!Number.isSafeInteger(charged)||charged<0||!Number.isSafeInteger(requests)||requests<0)throw Error("invalid_read_budget_state");
+  const remaining=Math.max(0,DAILY_LIMIT-charged);
+  return {quotaDay:day,chargedRows:charged,admittedRequests:requests,limit:DAILY_LIMIT,reservationRows:RESERVE_ROWS,remainingRows:remaining,canAdmit:remaining>=RESERVE_ROWS,resetAt:new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString(),providerQuotaVerified:false};
+}
