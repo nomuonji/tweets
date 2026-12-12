@@ -24,6 +24,7 @@ async function main(){
   const originalFetch=globalThis.fetch,originalPost=axios.post,originalGet=axios.get;
   let checkpoints:string[]=[],finalized=0,sends=0,claims=0;
   let failFinalize=false,dirty=false,shadow=false,unresolved=false;
+  let skipAccepted=true,skipCalls=0;
   try{
     globalThis.fetch=(async (input:RequestInfo|URL,init?:RequestInit)=>{
       const url=new URL(String(input));
@@ -33,6 +34,7 @@ async function main(){
       if(path==="accounts")return Response.json({control:{mode:shadow?"shadow":"active",epoch:1,source_fence_verified:1},items:[{...account,dirty:dirty?1:0}]});
       if(path==="unresolved")return Response.json({items:unresolved?[{...claim,phase:"ambiguous",lease_until_ms:Date.now()-1}]:[]});
       if(path==="claim"){claims++;return Response.json({claim});}
+      if(path==="skip"){skipCalls++;return Response.json({ok:skipAccepted});}
       if(path==="checkpoint"){checkpoints.push(body.phase);return Response.json({ok:true});}
       if(path==="finalize"){
         if(failFinalize)return Response.json({error:"publisher_store_unavailable"},{status:503});
@@ -51,6 +53,22 @@ async function main(){
     unresolved=true;const ambiguous=await executeD1Schedules();assert.deepEqual(ambiguous.lockedAccountIds,[id]);assert.equal(sends,2);assert.equal(claims,2);
     dirty=true;const held=await executeD1Schedules();assert.deepEqual(held.lockedAccountIds,[id]);assert.equal(sends,2);
     shadow=true;await assert.rejects(()=>executeD1Schedules(),/not active/);
+    // Real scheduler takes the stale branch; HTTP success alone does not
+    // prove the cursor was advanced. Neither outcome may send a post.
+    shadow=false;dirty=false;unresolved=false;
+    const stale=DateTime.now().setZone("Asia/Tokyo").minus({hours:7}).startOf("minute");
+    account.account.postSchedule=[stale.toFormat("HH:mm")];
+    const accepted=await executeD1Schedules();
+    assert.equal(accepted.staleSkippedCount,1);
+    assert.deepEqual(accepted.failedAccountIds,[]);
+    skipAccepted=false;
+    const rejected=await executeD1Schedules();
+    assert.equal(rejected.staleSkippedCount,0);
+    assert.deepEqual(rejected.failedAccountIds,[id]);
+    assert.equal(skipCalls,2);
+    assert.equal(claims,2);
+    assert.equal(sends,2);
+    console.log("D1 stale-slot receipt regression passed.");
     console.log("D1 publisher synthetic regression: independent of Firebase, durable pre-send checkpoint, receipt failure, no ambiguous retry, dirty account, inactive authority, encrypted account binding.");
   }finally{globalThis.fetch=originalFetch;axios.post=originalPost;axios.get=originalGet;}
 }
