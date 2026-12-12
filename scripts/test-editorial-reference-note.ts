@@ -21,13 +21,13 @@ async function main(){
  assert.equal(saved.note.status,"reference_only");
  assert.equal(saved.replayed,false);
  assert.equal((await saveEditorialReferenceNote(input,store,now)).replayed,true);
- assert.deepEqual(saved.note.sourceEvidence[0].metrics,{likes:0});
+ assert.deepEqual((saved.note.sourceEvidence?.[0] as {metrics:Record<string,unknown>})?.metrics,{likes:0});
  assert.deepEqual(rows.get("buzz_editorial_briefs/"+accountId).bundles,[{id:"strict",sentinel:"keep"}]);
  assert.equal((await getEditorialReferenceNote(accountId,saved.noteId,store)).found,true);
  await assert.rejects(saveEditorialReferenceNote({...input,angle:"Other angle"},store,now),/Existing source/);
  const primary={...input,sourceRefs:[],primarySources:[{url:"https://example.org/official",checkedAt:t,verifiedFacts:"Agent read fact",limits:"One source"}],angle:"Primary angle"};
  const second=await saveEditorialReferenceNote(primary,store,now);
- assert.equal(second.note.primarySourceVerification,"agent_reported_not_server_fetched");
+ assert.equal(("primarySourceVerification" in second.note ? second.note.primarySourceVerification : null),"agent_reported_not_server_fetched");
  await assert.rejects(saveEditorialReferenceNote({...primary,angle:"Third angle",primarySources:[{...primary.primarySources[0],url:"https://example.org/other"}]},store,now),/Two active/);
  assert.equal(rows.get("buzz_editorial_briefs/"+accountId).lightweightNotes.length,2);
  console.log("Editorial note: canonical source, stale work, cross-account rejection, bounded notes, immutable bundles, exact readback.");
