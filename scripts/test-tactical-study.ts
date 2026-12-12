@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
-const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,metrics:{impressions:imp}}}});
+const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,captured_at:new Date(Date.UTC(2026,11,day)+age*3_600_000).toISOString(),metrics:{impressions:imp}}}});
 const p=[post("a",2,0,72,1),post("b",2,100,77.9,2),post("c",2,120,73,3),post("d",2,50,73,4),post("old",1,900,73,5),post("missing",null,99,73,5),post("late",2,900,78,5),post("null",2,null,73,5),post("foreign",2,900,73,5,"b")];
 const labels:TacticalLabel[]=[{post_id:"a",arm:"control"},{post_id:"b",arm:"variant"},{post_id:"c",arm:"variant"},{post_id:"d",arm:"control"}];
 const rows=bindTacticalObservations(p,"a",2,labels);
@@ -57,3 +57,32 @@ const duplicated=summarizeTrackedExperiment([...trackedPosts,{...trackedPosts[1]
 assert.equal(duplicated.rows.filter(r=>r.status==="duplicate_candidate").length,2);
 assert.equal(duplicated.arms.find(a=>a.arm==="B")?.n,1);
 assert.equal(duplicated.causal_effect_verified,false);
+
+
+// Actual timestamps, not the rounded age field, determine whether a new
+// tactical study or prospective experiment has valid fixed-age evidence.
+const timing=(id:string,age:number,actualAge:number|null):TacticalPost=>{
+  const p=post(id,2,100,age,1);
+  const snapshot=p.performance_snapshots!["72h"]!;
+  snapshot.captured_at=actualAge===null?undefined:new Date(Date.parse(p.created_at)+actualAge*3_600_000).toISOString();
+  return p;
+};
+const timingPosts=[
+  timing("missing-time",73,null),
+  timing("early-time",73,71.99),
+  timing("late-time",77.99,78),
+  timing("rounded-in-window",78,78-1/3600000),
+  timing("valid-start",72,72),
+];
+const validTimingLabels:TacticalLabel[]=[{post_id:"rounded-in-window",arm:"control"},{post_id:"valid-start",arm:"variant"}];
+const timingRows=bindTacticalObservations(timingPosts,"a",2,validTimingLabels);
+assert.equal(timingRows.length,2);
+assert.ok(timingRows.find(r=>r.post_id==="rounded-in-window")!.age_hours<78);
+assert.throws(()=>bindTacticalObservations(timingPosts,"a",2,[...validTimingLabels,{post_id:"missing-time",arm:"control"}]),/every eligible/);
+const timingTracked=summarizeTrackedExperiment(timingPosts.map(p=>({...p,source_draft_id:"draft-"+p.id,draft_provenance:{batchId:"timing",candidateId:p.id,structure:"A"}})),"a",2,"timing");
+assert.equal(timingTracked.arms[0].n,2);
+assert.equal(timingTracked.arms[0].unmeasured,3);
+assert.equal(timingTracked.rows.find(r=>r.candidate_id==="missing-time")?.age_hours,null);
+assert.equal(timingTracked.rows.find(r=>r.candidate_id==="late-time")?.status,"outside_window_or_missing_exposure");
+assert.ok(timingTracked.rows.find(r=>r.candidate_id==="rounded-in-window")!.age_hours!<78);
+console.log("Tactical experiment actual observation-time regression passed.");
