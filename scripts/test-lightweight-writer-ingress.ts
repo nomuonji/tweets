@@ -49,3 +49,8 @@ async function main(){
  console.log("Lightweight Writer ingress: active grant, caps, current account, pending, replay, exact draft readback.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
+
+import { D1PublisherError } from "../src/lib/services/d1-runtime-client";
+import { isRelayReadBudgetRejected } from "../src/lib/relay-budget-boundary";
+assert.equal(isRelayReadBudgetRejected(new D1PublisherError(429,"data_read_budget_exhausted")),true);
+for(const error of [new D1PublisherError(429,"other"),new D1PublisherError(503,"data_read_budget_exhausted"),new Error("data_read_budget_exhausted"),new D1PublisherError(409,"conflict")])assert.equal(isRelayReadBudgetRejected(error),false);
