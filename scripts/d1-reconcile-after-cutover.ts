@@ -5,7 +5,7 @@ type Task={kind:"parent"|"collection"|"reverse";path:string;cursor:string};
 type Page={documents?:RestDocument[];collectionIds?:string[];nextPageToken?:string};
 type Receipt={ok:boolean;count?:number;rowsRead?:number;rowsWritten?:number;replayed?:boolean};
 const RUN="reconcile-"+(process.env.GITHUB_RUN_ID??"manual")+"-"+(process.env.GITHUB_RUN_ATTEMPT??"1");
-const PAGE=20,MAX_SOURCE=4998,MAX_DOCS=1000,MAX_D1_WRITES=6000,MAX_D1_READS=100000;
+const PAGE=20,MAX_SOURCE=4998,MAX_DOCS=3500,MAX_D1_WRITES=15000,MAX_D1_READS=100000;
 let sourceUnits=0,docs=0,pages=0,d1Reads=0,d1Writes=0;
 function charge(n:number){if(sourceUnits+n>MAX_SOURCE)throw Error("source_budget_exhausted");sourceUnits+=n;}
 function sourceBase(){
