@@ -1,4 +1,6 @@
 import { DateTime } from "luxon";
+import { isDiscoveryD1AdmissionBlocked as isD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
+import { runBudgetBoundedAccounts } from "@/lib/sync-budget-boundary";
 import { adminDb } from "@/lib/firebase/admin";
 import { calculateScore } from "@/lib/scoring";
 import { extractPattern } from "@/lib/pattern";
@@ -53,6 +55,8 @@ export type SyncResult = {
   affiliateOfferFailures?: number;
   affiliateOfferHaltedReason?: string;
   error?: string;
+  d1AdmissionBlocked?: boolean;
+  deferred?: boolean;
   debug: string[];
 };
 
@@ -217,8 +221,6 @@ export async function syncPostsForAllAccounts(
     return [];
   }
 
-  const results: SyncResult[] = [];
-
   // Recover ambiguous affiliate replies once per sync across all accounts.
   // This is read-only on Threads and only links an exact existing reply in DB.
   // It never repeats an uncertain external publish.
@@ -228,16 +230,19 @@ export async function syncPostsForAllAccounts(
       console.info("[Sync] Affiliate reply recovery", recovery);
     }
   } catch (error) {
+    if (isD1AdmissionBlocked(error)) throw error;
     console.warn("[Sync] Affiliate reply recovery deferred",
       error instanceof Error ? error.message : String(error));
   }
 
-  for (const account of targetAccounts) {
+  return runBudgetBoundedAccounts<AccountDoc, SyncResult>(targetAccounts, async account => {
+    let fetched=0, stored=0;
     try {
       const { posts: payloads, debug } = await fetchPostsForAccount(
         account,
         options,
       );
+      fetched=payloads.length;
       const payloadsToPersist = selectPostsForPersistence(
         account,
         payloads,
@@ -253,10 +258,12 @@ export async function syncPostsForAllAccounts(
       let affiliateLinksReconciled = 0;
       for (const post of posts) {
         await upsertPost(post);
+        stored++;
         try {
           const reconciliation = await reconcileAffiliateLinkForPost(post.id);
           if (reconciliation.status === "linked") affiliateLinksReconciled += 1;
         } catch (error) {
+          if (isD1AdmissionBlocked(error)) throw error;
           console.error("[Sync] Affiliate link reconciliation failed for post", post.id, error);
         }
       }
@@ -345,7 +352,7 @@ export async function syncPostsForAllAccounts(
         }
       }
 
-      results.push({
+      return {
         accountId: account.id,
         handle: account.handle,
         ...(account.display_name ? { displayName: account.display_name } : {}),
@@ -380,27 +387,31 @@ export async function syncPostsForAllAccounts(
             ? [`Promo replies halted: ${promoHaltedReason}`]
             : []),
         ],
-      });
+      };
 
     } catch (error) {
       console.error("[Sync] Failed to sync account", account.id, error);
-      results.push({
+      return {
         accountId: account.id,
         handle: account.handle,
         ...(account.display_name ? { displayName: account.display_name } : {}),
         platform: account.platform,
-        fetched: 0,
-        stored: 0,
-        error: (error as Error).message,
+        fetched,
+        stored,
+        error: error instanceof Error ? error.message : String(error),
+        ...(isD1AdmissionBlocked(error) ? {d1AdmissionBlocked:true} : {}),
         debug:
           error instanceof Error && "debug" in error && Array.isArray(error.debug)
             ? (error.debug as string[])
             : [],
-      });
+      };
     }
-  }
-
-  return results;
+  }, account => ({
+    accountId:account.id, handle:account.handle, platform:account.platform,
+    ...(account.display_name ? {displayName:account.display_name} : {}),
+    fetched:0, stored:0, error:"Deferred: shared D1 admission blocked",
+    d1AdmissionBlocked:true, deferred:true, debug:[],
+  }));
 }
 
 
