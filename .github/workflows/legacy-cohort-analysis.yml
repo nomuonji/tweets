@@ -2,20 +2,7 @@ name: Legacy Age-Matched Pattern Cohorts
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/legacy-cohort-analysis.yml"
-      - "scripts/analyze-legacy-cohorts.ts"
-      - "scripts/test-performance-cohorts.ts"
-      - "src/lib/performance-cohorts.ts"
-      - "src/lib/pattern.ts"
-      - "src/lib/types.ts"
-      - "src/lib/services/generation-brief-service.ts"
-      - "src/lib/gemini/prompt.ts"
-      - "src/app/api/gemini/generate/route.ts"
-      - "package.json"
-      - "package-lock.json"
+  # Manual research run. Code changes use Performance Learning Validation.
 
 concurrency:
   group: legacy-age-matched-pattern-cohorts
