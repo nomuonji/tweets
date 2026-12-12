@@ -87,6 +87,7 @@ function getDefaults(): { lookbackDays?: number; maxPostsCap?: number } {
 function normalizeMetrics(metrics: PostMetrics): PostMetrics {
   return {
     impressions: metrics.impressions ?? null,
+        ...(metrics.reaction_counters_missing !== undefined ? {reaction_counters_missing: metrics.reaction_counters_missing} : {}),
     likes: metrics.likes ?? 0,
     replies: metrics.replies ?? 0,
     reposts_or_rethreads: metrics.reposts_or_rethreads ?? 0,
