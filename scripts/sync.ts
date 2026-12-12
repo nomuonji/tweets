@@ -9,6 +9,7 @@ async function main() {
   console.log("Sync completed", JSON.stringify(results, null, 2));
 
   const accountFailures = results.filter((result) => Boolean(result.error));
+  const deferredAccounts = results.filter(result => result.deferred);
   const promoFailures = results.filter((result) => (result.promoFailures ?? 0) > 0);
   const syncedAccounts = results.filter((result) => !result.error).length;
   const promoPosted = results.reduce(
@@ -33,14 +34,15 @@ async function main() {
       "## Sync result",
       "",
       `- Accounts synced: ${syncedAccounts}/${results.length}`,
-      `- Account sync failures: ${accountFailures.length}`,
+      `- Account sync failures: ${accountFailures.length - deferredAccounts.length}`,
+      `- Accounts deferred before fetch: ${deferredAccounts.length}`,
       `- Promo replies posted: ${promoPosted}`,
       `- Accounts with promo failures: ${promoFailures.length}`,
       "",
       "| Account | Stored | Promo attempts | Promo posted | Promo failures | Result |",
       "|---|---:|---:|---:|---:|---|",
       ...results.map((result) =>
-        `| ${result.accountId} | ${result.stored} | ${result.promoAttempts ?? 0} | ${result.promoReplies ?? 0} | ${result.promoFailures ?? 0} | ${result.error ? "sync failed" : result.promoHaltedReason ?? "ok"} |`,
+        `| ${result.accountId} | ${result.stored} | ${result.promoAttempts ?? 0} | ${result.promoReplies ?? 0} | ${result.promoFailures ?? 0} | ${result.deferred ? "deferred" : result.error ? "sync failed" : result.promoHaltedReason ?? "ok"} |`,
       ),
       "",
     ];
@@ -49,7 +51,7 @@ async function main() {
 
   // A provider failure in the monetization path must not look green. Account
   // fetch failures remain warnings unless no account could be synced at all.
-  if (promoFailures.length > 0 || (results.length > 0 && syncedAccounts === 0)) {
+  if (results.some(result => result.d1AdmissionBlocked) || promoFailures.length > 0 || (results.length > 0 && syncedAccounts === 0)) {
     process.exitCode = 1;
   }
 }

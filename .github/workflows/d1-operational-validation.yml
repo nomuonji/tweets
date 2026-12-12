@@ -15,6 +15,11 @@ on:
       - "src/lib/services/tactical-study-service.ts"
       - "scripts/prepare-buzz-work.ts"
       - "scripts/sync-discovery.ts"
+      - "scripts/sync.ts"
+      - "src/lib/services/sync-service.ts"
+      - "src/lib/services/affiliate-offer-service.ts"
+      - "src/lib/sync-budget-boundary.ts"
+      - "scripts/test-sync-budget-boundary.ts"
       - "src/lib/discovery-budget-boundary.ts"
       - "scripts/test-discovery-budget-boundary.ts"
       - ".github/workflows/external-discovery.yml"
@@ -52,6 +57,11 @@ on:
       - "src/lib/services/tactical-study-service.ts"
       - "scripts/prepare-buzz-work.ts"
       - "scripts/sync-discovery.ts"
+      - "scripts/sync.ts"
+      - "src/lib/services/sync-service.ts"
+      - "src/lib/services/affiliate-offer-service.ts"
+      - "src/lib/sync-budget-boundary.ts"
+      - "scripts/test-sync-budget-boundary.ts"
       - "src/lib/discovery-budget-boundary.ts"
       - "scripts/test-discovery-budget-boundary.ts"
       - ".github/workflows/external-discovery.yml"
@@ -111,6 +121,8 @@ jobs:
         run: npm run prebuild
       - name: Discovery shared D1 admission boundary
         run: npx tsx scripts/test-discovery-budget-boundary.ts
+      - name: Sync account sequence budget boundary
+        run: npx tsx scripts/test-sync-budget-boundary.ts
       - name: D1 document adapter contract
         run: npx tsx scripts/test-d1-document-adapter.ts
       - name: Reconciliation codec contract
