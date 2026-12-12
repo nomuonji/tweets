@@ -61,6 +61,24 @@ export function hasUsablePerformanceSnapshot(
     snapshot.metrics.impressions >= 0;
 }
 
+/** Keep the first usable checkpoint. Never merge fields from an invalid
+ * historical snapshot into a replacement observation. */
+export function selectPerformanceSnapshotWrites(
+  createdAt: string,
+  existing: PerformanceSnapshotUpdate | undefined,
+  incoming: PerformanceSnapshotUpdate | undefined,
+): Record<string, PostPerformanceSnapshot> {
+  const fields: Record<string, PostPerformanceSnapshot> = {};
+  for (const window of ["24h","72h"] as const) {
+    const candidate = incoming?.[window];
+    if (hasUsablePerformanceSnapshot(createdAt,candidate,window) &&
+        !hasUsablePerformanceSnapshot(createdAt,existing?.[window],window)) {
+      fields["performance_snapshots."+window] = candidate;
+    }
+  }
+  return fields;
+}
+
 export function buildPerformanceSnapshotUpdate(
   createdAt: string,
   metrics: PostMetrics,

@@ -1,7 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { fetchThreadsPostInsights } from "@/lib/platforms/threads";
-import { buildPerformanceSnapshotUpdate, hasUsablePerformanceSnapshot, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, hasUsablePerformanceSnapshot, selectPerformanceSnapshotWrites, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
 import { getAccounts } from "@/lib/services/firestore.server";
 import type { AccountDoc, PostDoc, PostPerformanceSnapshot } from "@/lib/types";
 import type { PerformanceWindow } from "@/lib/performance-snapshots";
@@ -82,15 +82,22 @@ async function commitSnapshotWrites(writes: SnapshotWrite[]): Promise<number> {
   // ceiling, and only issue a commit when successful API responses produced
   // something to persist.
   for (let offset = 0; offset < writes.length; offset += MAX_WRITES_PER_BATCH) {
-    const batch = adminDb.batch();
     const chunk = writes.slice(offset, offset + MAX_WRITES_PER_BATCH);
-
-    for (const item of chunk) {
-      batch.update(item.ref, { ["performance_snapshots."+item.window]: item.snapshot });
-    }
-
-    await batch.commit();
-    committed += chunk.length;
+    // The D1 commit already point-reads the affected documents; explicitly
+    // reuse those reads for a CAS check before replacing invalid checkpoints.
+    // No extra full-collection query or automatic conflict retry.
+    committed += await adminDb.runTransaction(async tx => {
+      const selected: Array<{ref:FirebaseFirestore.DocumentReference;fields:Record<string,PostPerformanceSnapshot>}>=[];
+      for (const item of chunk) {
+        const current=await tx.get(item.ref);
+        if (!current.exists) continue;
+        const post=current.data() as PostDoc;
+        const fields=selectPerformanceSnapshotWrites(post.created_at,post.performance_snapshots,{[item.window]:item.snapshot});
+        if(Object.keys(fields).length)selected.push({ref:item.ref,fields});
+      }
+      for(const item of selected)tx.update(item.ref,item.fields);
+      return selected.length;
+    },{maxAttempts:1});
   }
 
   return committed;

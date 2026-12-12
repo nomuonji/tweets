@@ -4,7 +4,7 @@ import "./test-owned-content-clicks";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
-import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot, selectPerformanceSnapshotWrites } from "@/lib/performance-snapshots";
 import type { PostMetrics } from "@/lib/types";
 
 const activeWithDiscoveryOff = {
@@ -313,3 +313,14 @@ const mixedPattern=computePatternAnalysis([{text:"観察",metrics:partialSnapsho
 assert.equal(mixedPattern.patterns[0].count,2);
 assert.equal(mixedPattern.patterns[0].avgEngagementRate,engagementRate({...metrics,impressions:100}));
 console.log("Partial reaction coverage survives snapshot and tactical/pattern aggregation.");
+
+
+// First usable checkpoint wins across sync and dedicated capture. An invalid
+// old record is replaced as one whole field, not merged counter by counter.
+const first=buildPerformanceSnapshotUpdate(createdAtForAge(72),{...metrics,impressions:0},"views",now)["72h"]!;
+const second=buildPerformanceSnapshotUpdate(createdAtForAge(72),{...metrics,impressions:120},"views",new Date(now.getTime()+3600000))["72h"]!;
+assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),{"72h":first},{"72h":second}),{});
+assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),{"72h":{...first,captured_at:"invalid"}},{"72h":second}),{"performance_snapshots.72h":second});
+assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),undefined,{"72h":{...second,metrics:{...second.metrics,impressions:null}}}),{});
+assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),undefined,{"72h":second}),{"performance_snapshots.72h":second});
+console.log("First valid fixed-age checkpoint preservation passed.");
