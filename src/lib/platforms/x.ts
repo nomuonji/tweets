@@ -3,7 +3,20 @@ import axios from "axios";
 import { DateTime } from "luxon";
 import type { AccountDoc, MediaType, PostMetrics } from "@/lib/types";
 import type { SyncPostPayload } from "./types";
-import { reserveRapidApiRequest } from "@/lib/services/usage-service";
+import { reserveRapidApiRequest, recordRapidApiOutcome } from "@/lib/services/usage-service";
+import { timelinePurpose, terminalRapidApiStatus, type RapidApiPurpose } from "@/lib/rapidapi-accounting";
+
+async function meteredRapidApiRequest<T>(purpose: RapidApiPurpose, reserve: number, request: () => Promise<T>): Promise<T> {
+  const reservation = await reserveRapidApiRequest(reserve, purpose);
+  let response: T;
+  try { response = await request(); }
+  catch (error) {
+    await recordRapidApiOutcome(reservation.month, purpose, "http_failure");
+    throw error;
+  }
+  await recordRapidApiOutcome(reservation.month, purpose, "http_success");
+  return response;
+}
 import { TwitterApi } from "twitter-api-v2";
 import type { PublishResult } from "./types";
 
@@ -553,14 +566,14 @@ async function requestTimelinePage({
         `Page ${page} attempt ${attempt}/${MAX_FETCH_ATTEMPTS} ¨ /${endpoint}?${formatParams(params)}`,
       );
       try {
-        await reserveRapidApiRequest(reserveRequests);
-        const response = await axios.get<unknown>(`https://${apiHost}/${endpoint}`, {
+        const purpose = timelinePurpose(candidateEndpoints.indexOf(endpoint), attempt);
+        const response = await meteredRapidApiRequest(purpose, reserveRequests, () => axios.get<unknown>(`https://${apiHost}/${endpoint}`, {
           params,
           headers: {
             "X-RapidAPI-Key": apiKey,
             "X-RapidAPI-Host": apiHost,
           },
-        });
+        }));
 
 
         debug.push(
@@ -582,9 +595,9 @@ async function requestTimelinePage({
             status ? ` (status ${status})` : ""
           }: ${detailText}`,
         );
-        if (status && [401, 403].includes(status)) {
+        if (terminalRapidApiStatus(status)) {
           const err = new Error(
-            `RapidAPI authentication failed${status ? ` (status ${status})` : ""}: ${detailText}`,
+            `RapidAPI ${status === 429 ? "provider quota or rate limit reached" : "authentication failed"} (status ${status}): ${detailText}`,
           ) as Error & { debug?: string[] };
           err.debug = debug;
           throw err;
@@ -886,8 +899,8 @@ export async function fetchXSearchPosts(
     throw new Error("RAPIDAPI_KEY is not configured.");
   }
 
-  await reserveRapidApiRequest(options.reserveRequests ?? 0);
-  const response = await axios.get<unknown>(
+  const purpose = options.searchType === "Latest" ? "search_latest" : "search_top";
+  const response = await meteredRapidApiRequest(purpose, options.reserveRequests ?? 0, () => axios.get<unknown>(
     `https://${apiHost}/search.php`,
     {
       params: {
@@ -900,7 +913,7 @@ export async function fetchXSearchPosts(
         "X-RapidAPI-Host": apiHost,
       },
     },
-  );
+  ));
 
   const debug: string[] = [];
   const simple = extractSimpleTimeline(response.data, "search", debug);

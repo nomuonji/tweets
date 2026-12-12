@@ -1,5 +1,6 @@
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
+import { readRapidApiUsage, reserveUsage, completeUsage, type RapidApiPurpose, type RapidApiOutcome } from "@/lib/rapidapi-accounting";
 
 const COLLECTION = "usage_stats";
 
@@ -133,6 +134,7 @@ export class RapidApiBudgetExceededError extends Error {
  */
 export async function reserveRapidApiRequest(
   reserveRemaining = 0,
+  purpose: RapidApiPurpose = "unclassified",
 ): Promise<RapidApiBudgetState> {
   const remainingReserve = Math.max(0, Math.floor(reserveRemaining));
   const usageRef = adminDb.collection(COLLECTION).doc("rapidapi_twitter");
@@ -156,18 +158,15 @@ export async function reserveRapidApiRequest(
       throw new Error("RapidAPI requests are blocked because no positive monthly budget is configured.");
     }
 
-    const usageData = usageSnapshot.data() as { month?: string; count?: number } | undefined;
-    const used = usageData?.month === month ? Math.max(0, usageData.count ?? 0) : 0;
+    const usageData = usageSnapshot.data();
+    const used = readRapidApiUsage(usageData, month).count;
     if (used + 1 + remainingReserve > configured) {
       throw new RapidApiBudgetExceededError(configured, used, remainingReserve);
     }
 
-    const nextCount = used + 1;
-    tx.set(usageRef, {
-      month,
-      count: nextCount,
-      updated_at: now.toISO(),
-    }, { merge: true });
+    const nextUsage = reserveUsage(usageData, month, purpose);
+    const nextCount = nextUsage.count;
+    tx.set(usageRef, { ...nextUsage, updated_at: now.toISO() }, { merge: true });
 
     result = {
       month,
@@ -181,6 +180,20 @@ export async function reserveRapidApiRequest(
 
   if (!result) throw new Error("RapidAPI request reservation did not return a budget state.");
   return result;
+}
+
+/** Best-effort outcome observation: never retry a paid HTTP call due to telemetry. */
+export async function recordRapidApiOutcome(month: string, purpose: RapidApiPurpose, outcome: RapidApiOutcome): Promise<void> {
+  try {
+    const ref = adminDb.collection(COLLECTION).doc("rapidapi_twitter");
+    await adminDb.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const update = completeUsage(snap.data(), month, purpose, outcome);
+      if (update) tx.set(ref, update, { merge: true });
+    });
+  } catch {
+    console.warn("[RapidAPI] outcome accounting unavailable", { month, purpose, outcome });
+  }
 }
 
 export type RapidApiBudgetState = {
@@ -197,11 +210,13 @@ export type RapidApiBudgetState = {
  * Counters are written by every request but were never surfaced before, so
  * spending was invisible.
  */
-export async function getRapidApiBudgetState(): Promise<RapidApiBudgetState> {
-  const [usage, resolved] = await Promise.all([
-    getMonthlyUsage("rapidapi_twitter"),
+export async function getRapidApiBudgetState() {
+  const month = DateTime.utc().toFormat("yyyy-MM");
+  const [snapshot, resolved] = await Promise.all([
+    adminDb.collection(COLLECTION).doc("rapidapi_twitter").get(),
     resolveRapidApiBudget(),
   ]);
+  const usage = readRapidApiUsage(snapshot.data(), month);
   const { budget, source } = resolved;
   const remaining = budget === null ? null : Math.max(0, budget - usage.count);
   return {

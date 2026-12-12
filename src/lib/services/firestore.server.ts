@@ -14,6 +14,7 @@ import {
 } from "@/lib/types";
 import { DateTime } from "luxon";
 import { belongsToCharacterVersion } from "@/lib/character-version";
+import { getRapidApiBudgetState } from "@/lib/services/usage-service";
 
 // --- Account Functions ---
 export async function getAccounts(includeCredentials = true): Promise<AccountDoc[]> {
@@ -383,14 +384,8 @@ export async function getAllTips(): Promise<Tip[]> {
 }
 
 // --- Usage Functions ---
-export async function getRapidApiUsage(): Promise<{ month: string, count: number }> {
-    const now = DateTime.local();
-    const month = now.toFormat("yyyy-MM");
-    const snapshot = await adminDb.collection('usage').doc(month).get();
-    if (!snapshot.exists) {
-        return { month, count: 0 };
-    }
-    return { month, count: snapshot.data()?.count || 0 };
+export async function getRapidApiUsage() {
+    return getRapidApiBudgetState();
 }
 
 // --- Dashboard Specific Functions ---
