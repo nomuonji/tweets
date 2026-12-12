@@ -82,6 +82,39 @@ async function main(){
     const runtime=await import("@/lib/firebase/admin");
     assert.equal(runtime.usesD1Runtime,true);
     assert(runtime.adminDb instanceof D1Store);
+    // Run the real sync writer through the real D1 adapter and inspect the
+    // committed JSON, including a lost CAS. No remote database calls.
+    const {upsertPost}=await import("@/lib/services/firestore.server");
+    const live=runtime.adminDb as unknown as D1Store;
+    const savedTransport=live.transport;
+    let pointReads=0;
+    try{
+      Object.defineProperty(live,"transport",{value:async <T>(route:string,body?:unknown)=>{
+        if(route==="get")pointReads++;
+        return store.transport<T>(route,body);
+      },configurable:true});
+      const created="2026-12-08T00:00:00.000Z";
+      const snapshot=(captured_at:string,impressions:number)=>({captured_at,age_hours:72,exposure_metric:"views" as const,metrics:{impressions,likes:0,replies:0,reposts_or_rethreads:0}});
+      const first=snapshot(now,0),later=snapshot("2026-12-11T01:00:00.000Z",100);
+      const post={id:"checkpoint-fixture",account_id:"a",platform:"threads",platform_post_id:"fixture",text:"first",created_at:created,media_type:"text",has_url:false,metrics:first.metrics,score:0,fetched_at:now} as import("@/lib/types").PostDoc;
+      const ref=store.doc("posts/"+post.id);
+      await upsertPost({...post,performance_snapshots:{"72h":first}});
+      assert.equal(pointReads,1,"new checkpoint uses one point read");
+      await upsertPost({...post,text:"synced",performance_snapshots:{"72h":later}});
+      assert.equal(pointReads,2,"existing checkpoint uses one point read");
+      assert.deepEqual((await ref.get()).get("performance_snapshots.72h"),first);
+      assert.equal((await ref.get()).get("text"),"synced");
+      await ref.update({"performance_snapshots.72h":{...first,captured_at:"invalid",obsolete:true}});
+      conflictOnce=true;
+      await assert.rejects(()=>upsertPost({...post,performance_snapshots:{"72h":later}}),D1Conflict);
+      assert.equal(pointReads,3,"CAS conflict does not retry");
+      assert.equal((await ref.get()).get("performance_snapshots.72h.captured_at"),"invalid");
+      await upsertPost({...post,performance_snapshots:{"72h":later}});
+      assert.equal(pointReads,4);
+      assert.deepEqual((await ref.get()).get("performance_snapshots.72h"),later,"replace whole invalid checkpoint, no obsolete field");
+      console.log("Real sync writer/D1 adapter checkpoint preservation and CAS regression passed.");
+    }finally{Object.defineProperty(live,"transport",{value:savedTransport,configurable:true});}
+
   }finally{if(oldSecret===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT;else process.env.FIREBASE_SERVICE_ACCOUNT=oldSecret;}
   console.log("D1 document adapter regressions: typed values, field transforms, transaction retry, batch and document ID.");
 }
