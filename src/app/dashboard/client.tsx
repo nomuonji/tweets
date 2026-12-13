@@ -1,4 +1,5 @@
 "use client";
+import { getCharacterVersion } from "@/lib/character-version";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -231,6 +232,7 @@ export function DashboardClient({
         id: account.id,
         handle: account.handle,
         displayName: account.display_name,
+        characterVersion: getCharacterVersion(account),
         platform: account.platform,
         autoPostEnabled: account.autoPostEnabled,
       })),

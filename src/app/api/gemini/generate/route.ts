@@ -1,3 +1,4 @@
+import { audiencePrompt } from "@/lib/audience-context";
 import { NextResponse } from "next/server";
 import { buildPrompt } from "@/lib/gemini/prompt";
 import { generateSuggestion, type GenerationProvider } from "@/lib/ai/generation-client";
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
           account.explorationRate,
           promoProduct,
           account.platform,
-        );
+        ) + audiencePrompt(accountId, characterVersion);
         finalPrompt = prompt;
         suggestion = await requestGrok(prompt, xaiApiKey);
         const normalizedSuggestion = normalizeText(suggestion.tweet);
@@ -85,7 +86,7 @@ export async function POST(request: Request) {
           account.explorationRate,
           promoProduct,
           account.platform,
-        );
+        ) + audiencePrompt(accountId, characterVersion);
         finalPrompt = prompt;
         const generated = await generateSuggestion(prompt);
         suggestion = generated.value;

@@ -256,3 +256,16 @@ export function audienceContext(accountId:string, characterVersion:number) {
     instruction:"Use reach and returnReason separately. Read My Portal consumer_model_get({id,version}) when available. Preserve account voice. Never quote the model or infer a sale. Keep all eligibility and editorial gates.",
   };
 }
+
+/** Deliberately exclude purchase suggestions from the writer prompt. */
+export function audiencePrompt(accountId:string, version:number): string {
+  const context = audienceContext(accountId, version);
+  if (!("reach" in context)) return "";
+  return [
+    "", "[Reader hypothesis, subordinate to the account and publication rules]",
+    "Do not quote these notes, assume personal attributes, or add a sales pitch.",
+    "Initial interest: " + context.reach,
+    "Return interest: " + context.returnReason,
+    "Boundary: " + context.boundary,
+  ].join("\n");
+}
