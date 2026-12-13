@@ -1,6 +1,6 @@
 import {compileDocumentQuery,pathOk,idOk} from "./document-query.mjs";
 import {isWriterPriority} from "./writer-budget-priority.mjs";
-import {isBudgeted,reserveReadBudget,settleReadBudget,batchUsage,emitUsage,readBudgetStatus} from "./read-budget.mjs";
+import {isBudgeted,estimateReadReservation,reserveReadBudget,settleReadBudget,batchUsage,emitUsage,readBudgetStatus} from "./read-budget.mjs";
 const reply=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"}});
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const first=async(db,sql,...args)=>prep(db,sql,...args).first();
@@ -26,8 +26,10 @@ export async function dataEndpoint(req,db,role){
       if(shadow&&!["validation","migration"].includes(role))return reply({error:"forbidden"},403);
       const q=compileDocumentQuery(b,shadow?"document_shadow":"data_live_documents");
       const budgeted=isBudgeted(role,"query",b.collectionPath);
-      const reservation=budgeted?await reserveReadBudget(db,new Date(),isWriterPriority(role,"query",b)):null;
-      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted"},429);
+      const writerPriority=isWriterPriority(role,"query",b);
+      const reservationRows=estimateReadReservation(role,"query",b,writerPriority);
+      const reservation=budgeted?await reserveReadBudget(db,new Date(),writerPriority,reservationRows):null;
+      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted",reservationRows,writerPriority},429);
       const results=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,q.sql,...q.params)]);
       const usage=batchUsage(results);
       emitUsage(role,"query",b.collectionPath,usage);
@@ -59,8 +61,10 @@ export async function dataEndpoint(req,db,role){
       if(prior)return reply({ok:prior.digest===hash,replayed:true},prior.digest===hash?200:409);
       const mutations=JSON.stringify(b.mutations),checks=JSON.stringify(b.checks),now=new Date().toISOString();
       const budgeted=isBudgeted(role,"commit");
-      const reservation=budgeted?await reserveReadBudget(db,new Date(),isWriterPriority(role,"commit",b)):null;
-      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted"},429);
+      const writerPriority=isWriterPriority(role,"commit",b);
+      const reservationRows=estimateReadReservation(role,"commit",b,writerPriority);
+      const reservation=budgeted?await reserveReadBudget(db,new Date(),writerPriority,reservationRows):null;
+      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted",reservationRows,writerPriority},429);
       const results=await db.batch([
         prep(db,"INSERT INTO data_commit_guards VALUES(?,?,?,?)",b.id,b.epoch,checks,mutations),
         // Do not scan the overlay on ordinary set-only commits. Explicit
