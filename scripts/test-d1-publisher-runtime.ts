@@ -11,9 +11,9 @@ async function main(){
   process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN="fixture";
   process.env.TIMEZONE="Asia/Tokyo";
   process.env.THREADS_RECONCILIATION_INTERVAL_MS="0";
-  const {executeD1Schedules}=await import("@/lib/services/d1-publisher-service");
+  const {executeD1Schedules,runD1PublisherCycle}=await import("@/lib/services/d1-publisher-service");
   const id="threads_test";
-  const token={access_token:"fixture-token",user_id:"fixture-user"};
+  const token={access_token:"fixture-token",user_id:"fixture-user",expires_at:new Date(Date.now()+7*86400000).toISOString()};
   const box=sealCredential(id,token);
   assert.deepEqual(openCredential(id,box),token);
   assert.throws(()=>openCredential("another-account",box));
@@ -25,12 +25,16 @@ async function main(){
   let checkpoints:string[]=[],finalized=0,sends=0,claims=0;
   let failFinalize=false,dirty=false,shadow=false,unresolved=false;
   let skipAccepted=true,skipCalls=0;
+  const routes:string[]=[];
+  let stateFailure=false;
   try{
     globalThis.fetch=(async (input:RequestInfo|URL,init?:RequestInit)=>{
       const url=new URL(String(input));
       if(url.hostname==="oidc.invalid")return Response.json({value:"fixture-oidc"});
       const path=url.pathname.split("/").pop();
       const body=init?.body?JSON.parse(String(init.body)):{};
+      routes.push(path??"");
+      if(path==="state")return stateFailure?Response.json({error:"unavailable"},{status:503}):Response.json({control:{mode:shadow?"shadow":"active",epoch:1,source_fence_verified:1},source:{generation:0,open_mutations:0}});
       if(path==="accounts")return Response.json({control:{mode:shadow?"shadow":"active",epoch:1,source_fence_verified:1},items:[{...account,dirty:dirty?1:0}]});
       if(path==="unresolved")return Response.json({items:unresolved?[{...claim,phase:"ambiguous",lease_until_ms:Date.now()-1}]:[]});
       if(path==="claim"){claims++;return Response.json({claim});}
@@ -68,6 +72,27 @@ async function main(){
     assert.equal(skipCalls,2);
     assert.equal(claims,2);
     assert.equal(sends,2);
+    // Invoke the actual production cycle. Inactive/unknown ownership or old
+    // cutover flags must never reach even a claim, let alone a platform send.
+    routes.length=0;
+    await assert.rejects(()=>runD1PublisherCycle(["--activate"]),/handover retired/);
+    await assert.rejects(()=>runD1PublisherCycle(["--shadow"]),/handover retired/);
+    assert.deepEqual(routes,[]);
+    shadow=true;
+    await assert.rejects(()=>runD1PublisherCycle(),/not active/);
+    assert.deepEqual(routes,["state"]);
+    routes.length=0;shadow=false;stateFailure=true;
+    await assert.rejects(()=>runD1PublisherCycle(),/unavailable/);
+    assert.deepEqual(routes,["state"]);
+    routes.length=0;stateFailure=false;
+    account.account.postSchedule=[];
+    assert.equal(await runD1PublisherCycle(),0);
+    assert.deepEqual(routes,["state","accounts","unresolved","accounts"]);
+    assert.equal(sends,2);
+    const {publishExistingDraft}=await import("@/lib/services/scheduler-service");
+    await assert.rejects(()=>publishExistingDraft("fixture","fixture"),/locked/);
+    assert.deepEqual(routes,["state","accounts","unresolved","accounts"]);
+    console.log("Single D1 production cycle: legacy flags/inactive/unreachable fail closed, normal cycle only D1, manual lock retained.");
     console.log("D1 stale-slot receipt regression passed.");
     console.log("D1 publisher synthetic regression: independent of Firebase, durable pre-send checkpoint, receipt failure, no ambiguous retry, dirty account, inactive authority, encrypted account binding.");
   }finally{globalThis.fetch=originalFetch;axios.post=originalPost;axios.get=originalGet;}

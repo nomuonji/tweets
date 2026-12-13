@@ -6,8 +6,9 @@ import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { publishThreadsPost,reconcileThreadsPost,classifyThreadsApiError } from "@/lib/platforms/threads";
 import type { PublishResult } from "@/lib/platforms/types";
 import { findDueSlots,selectSlot,SCHEDULE_TIMEZONE } from "./schedule-slots";
-import { d1Request,type PublisherControl } from "./d1-runtime-client";
+import { d1Request,type PublisherControl,type PublisherState } from "./d1-runtime-client";
 import { openCredential } from "./d1-credential-box";
+import { refreshD1PublisherCredentials } from "./d1-token-refresh";
 type RuntimeAccount={id:string;account:AccountDoc;credential_box:string;character_version:number;last_slot_ms:number|null;enabled:number;dirty:number};
 type Claim={id:string;account_id:string;draft:DraftDoc;draft_id:string;slot_ms:number;phase:string;started_at_ms:number;lease_until_ms:number};
 type Summary={publishedCount:number;noDraftAccountIds:string[];lockedAccountIds:string[];failedAccountIds:string[];staleSkippedCount:number};
@@ -92,4 +93,22 @@ export async function executeD1Schedules():Promise<Summary>{
     }catch{summary.failedAccountIds.push(row.id);}
   }
   return summary;
+}
+
+
+/** All scheduler invocations share this D1-only cycle. No shadow activation,
+ * source staging, receipt mirror or alternate sender is reachable from here. */
+export async function runD1PublisherCycle(args:readonly string[]=[]):Promise<number>{
+  if(args.includes("--shadow")||args.includes("--activate"))throw Error("Publisher handover retired; historical reconciliation is separate.");
+  const state=await d1Request<PublisherState>("state");
+  if(state.control.mode!=="active"||state.control.source_fence_verified!==1)throw Error("D1 publisher authority is not active");
+  const result=await executeD1Schedules();
+  console.log(JSON.stringify({mode:"d1",...result}));
+  let failed=result.failedAccountIds.length>0||result.noDraftAccountIds.length>0;
+  try{
+    const refresh=await refreshD1PublisherCredentials();
+    console.log(JSON.stringify({operation:"d1_credential_refresh",...refresh}));
+    failed=failed||refresh.failed.length>0;
+  }catch{console.warn("D1 credential refresh unavailable");failed=true;}
+  return failed?1:0;
 }

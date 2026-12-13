@@ -1,4 +1,7 @@
 # Firestore to D1: operational migration (issue #425)
+
+## Current authority (post-cutover)
+D1 is the sole normal operational database. `adminDb` is a D1 compatibility adapter, not a Firebase client. The normal scheduler and old CLI name both invoke the same native D1 cycle; old activation, source snapshot, receipt mirroring and Firestore publication branches are retired. Manual immediate publication remains locked until it can use the native D1 claim/checkpoint/finalize protocol. Account and draft changes use the D1 transaction/projection fence directly. Firebase Authentication and explicit historical read-only reconciliation against the retained Firestore source are separate; retain original records and complete parity checks before any cleanup. The previous dated entries below document migration history, not runnable instructions.
 Owner instruction 2026-12-11 supersedes research-first ordering: protect scheduled posting first, then migrate remaining Tweets data. No billing change, no original deletion, no stop of scheduled posting.
  
 ## Existing assets and measured baseline

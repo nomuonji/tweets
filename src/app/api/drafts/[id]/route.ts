@@ -1,4 +1,3 @@
-import { withD1SourceMutation } from "@/lib/services/d1-source-fence";
 import { NextResponse } from "next/server";
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
@@ -19,7 +18,7 @@ async function currentVersionForDraft(draftId: string): Promise<number | null> {
     : null;
 }
 
-async function putLegacy(
+export async function PUT(
   request: Request,
   { params }: { params: { id: string } },
 ) {
@@ -75,7 +74,7 @@ type RouteParams = {
   };
 };
 
-async function patchLegacy(request: Request, { params }: RouteParams) {
+export async function PATCH(request: Request, { params }: RouteParams) {
   try {
     const body = await request.json();
     const current = await adminDb.collection("drafts").doc(params.id).get();
@@ -120,7 +119,7 @@ async function patchLegacy(request: Request, { params }: RouteParams) {
   }
 }
 
-async function deleteLegacy(
+export async function DELETE(
   request: Request,
   { params }: { params: { id: string } },
 ) {
@@ -144,10 +143,3 @@ async function deleteLegacy(
   }
 }
 
-async function fenced(request:Request,context:RouteParams,action:(request:Request,context:RouteParams)=>Promise<Response>){
-  try{return await withD1SourceMutation({draftId:context.params.id},()=>action(request,context));}
-  catch{return NextResponse.json({ok:false,message:"Draft mutation blocked by D1 publication fence; refresh and retry."},{status:409});}
-}
-export async function PUT(request:Request,context:RouteParams){return fenced(request,context,putLegacy);}
-export async function PATCH(request:Request,context:RouteParams){return fenced(request,context,patchLegacy);}
-export async function DELETE(request:Request,context:RouteParams){return fenced(request,context,deleteLegacy);}
