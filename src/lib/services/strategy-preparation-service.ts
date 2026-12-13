@@ -1,3 +1,4 @@
+import { audienceContext } from "@/lib/audience-context";
 import { z } from "zod";
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion } from "@/lib/character-version";
@@ -40,7 +41,7 @@ export const strategyInput = z.object({
 
 const pool = () => adminDb.collection(STRATEGY_POOL_COLLECTION);
 const decorate = (record: StrategyRecord) => ({
-  ...record, review_gaps: strategyReviewGaps(record),
+  ...record, audienceContext: audienceContext(record.account_id, record.baseline_character_version), review_gaps: strategyReviewGaps(record),
   deployment_authorized: false as const,
 });
 export async function getStrategyPreparation(id: string) {

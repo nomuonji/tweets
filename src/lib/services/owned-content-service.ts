@@ -1,3 +1,5 @@
+import { getCharacterVersion } from "@/lib/character-version";
+import { audienceContext } from "@/lib/audience-context";
 import { createHash } from "crypto";
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
@@ -482,6 +484,7 @@ export async function getOwnedContentDistributionWork(
     accountId,
     sources,
     candidates,
+    audienceContext: audienceContext(accountId, getCharacterVersion(account)),
     routingDiagnostics,
     summary: {
       sourceCount: sources.length,
