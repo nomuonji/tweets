@@ -22,6 +22,7 @@ type AccountOption = {
   displayName: string;
   platform: "x" | "threads";
   autoPostEnabled?: boolean;
+  characterVersion?: number;
 };
 
 type SuggestionResult = {
@@ -127,7 +128,7 @@ export function SmartTweetGenerator({ accounts }: SmartTweetGeneratorProps) {
       const response = await fetch("/api/gemini/prepare-prompt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId, limit: postLimit }),
+        body: JSON.stringify({ accountId, characterVersion: selectedAccount?.characterVersion, limit: postLimit }),
       });
       const data = await response.json();
       if (!response.ok || !data.ok) {

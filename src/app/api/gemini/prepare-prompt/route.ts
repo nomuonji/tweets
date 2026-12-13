@@ -1,3 +1,4 @@
+import { audiencePrompt } from "@/lib/audience-context";
 import { NextResponse } from "next/server";
 import { buildPrompt } from "@/lib/gemini/prompt";
 import type { SimulateRequestBody } from "@/app/api/gemini/simulate/route";
@@ -6,6 +7,8 @@ import type { ProductDoc } from "@/lib/types";
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as SimulateRequestBody & {
+      accountId?: string;
+      characterVersion?: number;
       promoProduct?: ProductDoc | null;
     };
 
@@ -25,7 +28,7 @@ export async function POST(request: Request) {
       undefined,
       body.promoProduct ?? null,
       body.platform ?? "x",
-    );
+    ) + audiencePrompt(body.accountId ?? "", body.characterVersion ?? 0);
 
     return NextResponse.json({ ok: true, prompt });
   } catch (error) {
