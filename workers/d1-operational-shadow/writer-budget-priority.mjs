@@ -3,7 +3,7 @@
 // bounded staging reads and single lightweight packet creation. This is
 // admission policy, not a new permission or authorization mechanism.
 const PACKETS="buzz_fallback_packets";
-const RUN=/^tweets-draft-replenishment--\d{8}--(?:0430|1030|1430|2030)$/;
+const RUN=/^tweets-draft-replenishment--\d{8}--(?:0430|1030|1430|2030|manual)$/;
 const ACCOUNT=/^[A-Za-z0-9_.-]{1,55}$/;
 function eq(f,field){return f?.field===field&&f.op==="==";}
 export function isWriterPriority(role,operation,body){
