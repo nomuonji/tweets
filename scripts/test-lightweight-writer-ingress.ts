@@ -6,6 +6,10 @@ const grant="abcdefghijklmno.pqrstuvwxyz";
 const valid={writerGrant:grant,accountId,characterVersion:2,drafts:[{text:"A normal original post."}]};
 const id=writerPacketId(runId,accountId);
 assert.equal(id,"lw-20261212-2030-threads_test");
+const manualRunId="tweets-draft-replenishment--20261214--manual";
+const manualId=writerPacketId(manualRunId,accountId);
+assert.equal(manualId,"lw-20261214-manual-threads_test");
+assert.throws(()=>writerPacketId("tweets-draft-replenishment--20261214--0130",accountId));
 assert.throws(()=>writerPacketId("arbitrary",accountId));
 assert.throws(()=>assertWriterRunCapacity(Array.from({length:6},()=>({lightweightWriterPacket:{drafts:[1]}})),accountId,1));
 assert.throws(()=>assertWriterRunCapacity(Array.from({length:4},()=>({lightweightWriterPacket:{drafts:[1,2,3,4,5]}})),accountId,1));
@@ -18,6 +22,8 @@ async function main(){
    return Response.json({authorized:true,runId,expiresAt});
  };
  assert.deepEqual(await verifyWriterGrant(grant,fetcher,now),{runId,expiresAt});
+ await assert.rejects(verifyWriterGrant(grant,async()=>Response.json({authorized:true,runId:"tweets-draft-replenishment--20261214--0130",expiresAt}),now),/invalid/);
+ assert.deepEqual(await verifyWriterGrant(grant,async()=>Response.json({authorized:true,runId:manualRunId,expiresAt}),now),{runId:manualRunId,expiresAt});
  await assert.rejects(verifyWriterGrant(grant,async()=>Response.json({authorized:true,runId,expiresAt:Math.floor(now/1000)-1}),now),/invalid/);
  await assert.rejects(verifyWriterGrant(grant,async()=>new Response(null,{status:403}),now),/403/);
  const docs=new Map<string,any>();
@@ -46,6 +52,17 @@ async function main(){
  const receipt=await getLightweightWriterPacket(id,store);
  assert.deepEqual(receipt.verifiedDraftIds,["one"]);
  assert.deepEqual(receipt.unverifiedDraftIds,["missing","wrong"]);
+ // The explicit manual claim uses exactly the same transaction, limits, replay and readback.
+ const manualVerify=async()=>({runId:manualRunId,expiresAt});
+ docs.set("buzz_fallback_packets/"+id,{...row,status:"completed"});
+ await assert.rejects(stageLightweightWriter(valid,store,manualVerify),/duplicate/);
+ const manualInput={...valid,drafts:[{text:"A distinct manual replenishment post."}]};
+ const manualStage=await stageLightweightWriter(manualInput,store,manualVerify);
+ assert.equal(manualStage.packetId,manualId);
+ assert.equal(docs.get("buzz_fallback_packets/"+manualId).writerExecutionMode,"manual-owner-request");
+ assert.equal((await stageLightweightWriter(manualInput,store,manualVerify)).replayed,true);
+ assert.equal((await getLightweightWriterPacket(manualId,store)).verifiedDraftIds.length,0);
+ await assert.rejects(stageLightweightWriter({...manualInput,drafts:[{text:"A different manual post."}]},store,manualVerify),/different input/);
  console.log("Lightweight Writer ingress: active grant, caps, current account, pending, replay, exact draft readback.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
