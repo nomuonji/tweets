@@ -1,3 +1,5 @@
+import { getCharacterVersion } from "@/lib/character-version";
+import { audienceContext } from "@/lib/audience-context";
 import { isDiscoveryD1AdmissionBlocked as isD1AdmissionBlocked } from "@/lib/discovery-budget-boundary";
 import { DateTime } from "luxon";
 import { checkCanonicalPlacement, isA8Offer } from "@/lib/services/affiliate-placement-service";
@@ -392,6 +394,7 @@ export async function getAffiliateReplyWork({
       runtimeBlocks.push(distributionRuntime.blockReason);
     }
     accountSummaries.push({
+      audienceContext: audienceContext(account.id, getCharacterVersion(account)),
       accountId: account.id,
       platform: account.platform,
       monetizationThemes: account.monetizationThemes ?? [],

@@ -1,3 +1,4 @@
+import { audienceContext } from "@/lib/audience-context";
 import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion, belongsToCharacterVersion } from "@/lib/character-version";
 import { extractPattern } from "@/lib/pattern";
@@ -29,6 +30,7 @@ const EXTERNAL_LIMIT = 24;
  * call can do, because it cannot see its own previous output.
  */
 export type GenerationBrief = {
+  audienceContext: ReturnType<typeof audienceContext>;
   accountId: string;
   handle: string;
   platform: string;
@@ -295,6 +297,7 @@ export async function buildGenerationBrief(
     }));
 
   const rules = [
+    "Use audienceContext as a hypothesis. Separate readership, repeat interest and purchase. Never add a CTA on that basis alone.",
     `Write exactly ${count} drafts. Submit them in one create_drafts call.`,
     "Decide the 型 (structure) for each draft first, and make every draft use a different 型.",
     "Every draft needs a different opening line. Never start two drafts the same way.",
@@ -316,6 +319,7 @@ export async function buildGenerationBrief(
     handle: account.handle,
     platform: account.platform,
     characterVersion,
+    audienceContext: audienceContext(accountId, characterVersion),
     concept: account.concept ?? "",
     length: {
       min: account.minPostLength ?? null,
