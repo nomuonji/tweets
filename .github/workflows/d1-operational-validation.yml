@@ -2,6 +2,7 @@ name: D1 Operational Validation
 on:
   pull_request:
     paths:
+      - "scripts/d1-publisher-run.ts"
       - ".github/workflows/scheduler.yml"
       - "scripts/test-d1-shadow-oidc.mjs"
       - "db/d1/operational/**"
@@ -39,6 +40,10 @@ on:
       - "src/lib/d1/**"
       - "scripts/test-d1-publisher-runtime.ts"
       - "src/lib/services/d1-*.ts"
+      - "src/lib/services/scheduler-service.ts"
+      - "src/lib/services/account-service.ts"
+      - "src/app/api/drafts/**"
+      - "scripts/execute-scheduled.ts"
       - ".github/workflows/d1-operational-validation.yml"
   push:
     branches: [main]
@@ -86,6 +91,10 @@ on:
       - "scripts/test-d1-publisher-runtime.ts"
       - "scripts/d1-publisher-run.ts"
       - "src/lib/services/d1-*.ts"
+      - "src/lib/services/scheduler-service.ts"
+      - "src/lib/services/account-service.ts"
+      - "src/app/api/drafts/**"
+      - "scripts/execute-scheduled.ts"
       - "src/lib/d1/**"
       - "scripts/test-d1-document-adapter.ts"
       - "src/app/api/d1-publisher-readiness/**"
