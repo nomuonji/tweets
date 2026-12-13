@@ -58,7 +58,7 @@ for(const error of [new D1PublisherError(429,"other"),new D1PublisherError(503,"
 
 import { D1Store } from "../src/lib/d1/firestore-compat";
 import { isWriterPriority } from "../workers/d1-operational-shadow/writer-budget-priority.mjs";
-import { isBudgeted, DAILY_LIMIT, GENERAL_LIMIT, RESERVE_ROWS } from "../workers/d1-operational-shadow/read-budget.mjs";
+import { isBudgeted, estimateReadReservation, DAILY_LIMIT, GENERAL_LIMIT, WRITER_STAGE_RESERVE_ROWS } from "../workers/d1-operational-shadow/read-budget.mjs";
 
 // Integration regression: the actual writer and D1 adapter must emit request
 // shapes eligible for protected headroom. The existing endpoint/ledger tests
@@ -80,7 +80,7 @@ async function verifyWriterWireAdmission(initialCharge:number, shouldStage:boole
       budgeted.push(operation);
       const priority=isWriterPriority("source",operation,body);
       assert.equal(priority,true,"Writer lost protected admission: "+operation);
-      if(charge+RESERVE_ROWS>DAILY_LIMIT)throw new D1PublisherError(429,"data_read_budget_exhausted");
+      if(charge+estimateReadReservation("source",operation,body,priority)>DAILY_LIMIT)throw new D1PublisherError(429,"data_read_budget_exhausted");
       // Known cheap results settle at the existing minimum charge.
       charge+=200;
     }
@@ -119,14 +119,14 @@ async function verifyWriterWireAdmission(initialCharge:number, shouldStage:boole
     await assert.rejects(stage,(e:unknown)=>e instanceof D1PublisherError&&e.status===429);
     assert.equal(row,null);
     assert.ok(!requests.includes("commit"),"blocked staging must not write a packet");
-    assert.equal(budgeted.length,initialCharge===DAILY_LIMIT-RESERVE_ROWS?2:1);
+    assert.equal(budgeted.length,initialCharge===DAILY_LIMIT-WRITER_STAGE_RESERVE_ROWS?2:1);
   }
 }
 async function verifyWriterWireAdmissions(){
   await verifyWriterWireAdmission(GENERAL_LIMIT,true);
   // A single reservation can fit at this boundary, but the second cannot.
   // Never claim that writerCanAdmit alone guarantees an entire stage.
-  await verifyWriterWireAdmission(DAILY_LIMIT-RESERVE_ROWS,false);
+  await verifyWriterWireAdmission(DAILY_LIMIT-WRITER_STAGE_RESERVE_ROWS,false);
   await verifyWriterWireAdmission(DAILY_LIMIT,false);
   console.log("Writer wire integration: protected queries and commit, packet readback, exhausted and partial-headroom failures passed.");
 }
