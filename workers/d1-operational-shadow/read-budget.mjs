@@ -3,7 +3,12 @@
 // Failed/unknown outcomes burn their reservation. Never retry a hard quota.
 export const DAILY_LIMIT=400000;
 export const RESERVE_ROWS=50000;
-// General workloads cannot consume the final three admission reservations.
+// Small, collection-scoped metadata requests do not compete for a broad
+// 50k reservation. These are conservative estimates, not SQL scan limits.
+// Unclassified/bulk requests retain the existing broad reservation.
+export const SMALL_RESERVE_ROWS=5000;
+export const WRITER_STAGE_RESERVE_ROWS=10000;
+// General workloads cannot consume the final 150k of protected headroom.
 // A shared ledger still enforces the same total DAILY_LIMIT for all lanes.
 export const GENERAL_LIMIT=250000;
 export function isBudgeted(role,operation,path){
@@ -13,13 +18,34 @@ export function isBudgeted(role,operation,path){
   if(operation==="get")return false;
   return !(operation==="query"&&(path==="accounts"||path==="drafts"));
 }
-export async function reserveReadBudget(db,now=new Date(),writerPriority=false){
+const smallPath=path=>typeof path==="string"&&(
+  ["strategy_preparation","operator_contexts","tips"].includes(path)||
+  /^strategy_preparation\/[^/]+\/tactical_studies$/.test(path)||
+  /^accounts\/[^/]+\/tips$/.test(path));
+export function estimateReadReservation(role,operation,body,writerPriority=false){
+  if(!body||body.shadow===true)return RESERVE_ROWS;
+  // Writer priority is derived by the server from the existing exact staging
+  // contract. Relay can execute broad historical reads, so it stays broad.
+  if(role==="source"&&writerPriority)return WRITER_STAGE_RESERVE_ROWS;
+  if(operation==="query"&&smallPath(body.collectionPath)&&body.count!==true&&
+     (body.limit??200)<=200&&(body.offset??0)<=200)return SMALL_RESERVE_ROWS;
+  if(operation==="commit"&&Array.isArray(body.mutations)&&body.mutations.length>0&&
+     body.mutations.length<=10&&body.mutations.every(m=>smallPath(m.path))&&
+     Array.isArray(body.checks?.collections)&&body.checks.collections.length<=10&&
+     body.checks.collections.every(c=>smallPath(c.path))&&
+     Array.isArray(body.checks?.documents)&&body.checks.documents.length<=20&&
+     body.checks.documents.every(c=>smallPath(c.path)))return SMALL_RESERVE_ROWS;
+  return RESERVE_ROWS;
+}
+export async function reserveReadBudget(db,now=new Date(),writerPriority=false,amount=RESERVE_ROWS){
+  if(![SMALL_RESERVE_ROWS,WRITER_STAGE_RESERVE_ROWS,RESERVE_ROWS].includes(amount))throw Error("invalid_read_reservation");
+
   const day=now.toISOString().slice(0,10);
   const r=await db.prepare(`INSERT INTO data_read_budget(quota_day,charged_rows,admitted_requests)
     VALUES(?,?,1) ON CONFLICT(quota_day) DO UPDATE SET
     charged_rows=charged_rows+excluded.charged_rows,admitted_requests=admitted_requests+1
-    WHERE charged_rows+excluded.charged_rows<=?`).bind(day,RESERVE_ROWS,writerPriority?DAILY_LIMIT:GENERAL_LIMIT).run();
-  return r.meta?.changes===1?{day,amount:RESERVE_ROWS}:null;
+    WHERE charged_rows+excluded.charged_rows<=?`).bind(day,amount,writerPriority?DAILY_LIMIT:GENERAL_LIMIT).run();
+  return r.meta?.changes===1?{day,amount}:null;
 }
 export function batchUsage(results){
   const sum=key=>results.every(r=>Number.isSafeInteger(r.meta?.[key])&&r.meta[key]>=0)?
@@ -52,5 +78,5 @@ export async function readBudgetStatus(db,now=new Date()){
   if(!Number.isSafeInteger(charged)||charged<0||!Number.isSafeInteger(requests)||requests<0)throw Error("invalid_read_budget_state");
   const remaining=Math.max(0,DAILY_LIMIT-charged);
   const generalRemaining=Math.max(0,GENERAL_LIMIT-charged);
-  return {quotaDay:day,chargedRows:charged,admittedRequests:requests,limit:DAILY_LIMIT,reservationRows:RESERVE_ROWS,remainingRows:remaining,canAdmit:generalRemaining>=RESERVE_ROWS,generalLimit:GENERAL_LIMIT,generalRemainingRows:generalRemaining,writerCanAdmit:remaining>=RESERVE_ROWS,resetAt:new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString(),providerQuotaVerified:false};
+  return {quotaDay:day,chargedRows:charged,admittedRequests:requests,limit:DAILY_LIMIT,reservationRows:RESERVE_ROWS,smallReservationRows:SMALL_RESERVE_ROWS,writerStageReservationRows:WRITER_STAGE_RESERVE_ROWS,remainingRows:remaining,canAdmit:generalRemaining>=RESERVE_ROWS,smallCanAdmit:generalRemaining>=SMALL_RESERVE_ROWS,generalLimit:GENERAL_LIMIT,generalRemainingRows:generalRemaining,writerCanAdmit:remaining>=RESERVE_ROWS,writerStageCanAdmit:remaining>=WRITER_STAGE_RESERVE_ROWS,resetAt:new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString(),providerQuotaVerified:false};
 }
