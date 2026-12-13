@@ -9,6 +9,11 @@ assert.equal(id,"lw-20261212-2030-threads_test");
 const manualRunId="tweets-draft-replenishment--20261214--manual";
 const manualId=writerPacketId(manualRunId,accountId);
 assert.equal(manualId,"lw-20261214-manual-threads_test");
+const repeatRunId="tweets-draft-replenishment--20261214--manualaa0002";
+const repeatId=writerPacketId(repeatRunId,accountId);
+assert.equal(repeatId,"lw-20261214-manualaa0002-threads_test");
+assert.equal(writerPacketId(repeatRunId,"a".repeat(55)).length,80);
+assert.throws(()=>writerPacketId("tweets-draft-replenishment--20261214--manualabc",accountId));
 assert.throws(()=>writerPacketId("tweets-draft-replenishment--20261214--0130",accountId));
 assert.throws(()=>writerPacketId("arbitrary",accountId));
 assert.throws(()=>assertWriterRunCapacity(Array.from({length:6},()=>({lightweightWriterPacket:{drafts:[1]}})),accountId,1));
@@ -63,6 +68,19 @@ async function main(){
  assert.equal((await stageLightweightWriter(manualInput,store,manualVerify)).replayed,true);
  assert.equal((await getLightweightWriterPacket(manualId,store)).verifiedDraftIds.length,0);
  await assert.rejects(stageLightweightWriter({...manualInput,drafts:[{text:"A different manual post."}]},store,manualVerify),/different input/);
+ // Same-day new claim is allowed, but pending packets and actual stock still gate it.
+ const repeatVerify=async()=>({runId:repeatRunId,expiresAt});
+ const repeatInput={...valid,drafts:[{text:"Another original same-day replenishment."}]};
+ await assert.rejects(stageLightweightWriter(repeatInput,store,repeatVerify),/unresolved/);
+ docs.get("buzz_fallback_packets/"+manualId).status="completed";
+ for(let i=0;i<5;i++)docs.set("drafts/stock"+i,{target_account_id:accountId,character_version:2,status:"draft",text:"Stock "+i});
+ await assert.rejects(stageLightweightWriter(repeatInput,store,repeatVerify),/inventory gap/);
+ docs.get("drafts/stock0").status="published";
+ assert.deepEqual(await verifyWriterGrant(grant,async()=>Response.json({authorized:true,runId:repeatRunId,expiresAt}),now),{runId:repeatRunId,expiresAt});
+ assert.equal((await stageLightweightWriter(repeatInput,store,repeatVerify)).packetId,repeatId);
+ assert.equal(docs.get("buzz_fallback_packets/"+repeatId).writerExecutionMode,"manual-owner-request");
+ assert.equal((await stageLightweightWriter(repeatInput,store,repeatVerify)).replayed,true);
+ assert.equal((await getLightweightWriterPacket(repeatId,store)).stagedCount,1);
  console.log("Lightweight Writer ingress: active grant, caps, current account, pending, replay, exact draft readback.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
