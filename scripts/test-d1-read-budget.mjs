@@ -162,3 +162,21 @@ assert.equal(stageOnly.writerStageCanAdmit,true);
 assert.equal((await dataEndpoint(send("query",runQuery),db,"source")).status,200);
 assert.equal((await dataEndpoint(send("query",runQuery),db,"source")).status,429);
 console.log("Tiered D1 admission: real endpoint small-versus-broad, actual overrun, unknown outcomes, protected staging and mixed headroom regressions passed.");
+
+// Manual exception is still a narrow Writer stage, never a quota bypass.
+const manualRunId="tweets-draft-replenishment--20261214--manual";
+const manualPacketId="lw-20261214-manual-threads_example";
+const manualQuery={...runQuery,filters:[{...runQuery.filters[0],value:manualRunId}]};
+const manualPacket={...packet,writerRoutineRunId:manualRunId,writerExecutionMode:"manual-owner-request",lightweightWriterPacket:{...packet.lightweightWriterPacket,runId:manualPacketId}};
+const manualCommit={...body,mutations:[{...body.mutations[0],id:manualPacketId,payload:JSON.stringify(manualPacket)}]};
+assert.equal(isWriterPriority("source","query",manualQuery),true);
+assert.equal(isWriterPriority("source","commit",manualCommit),true);
+assert.equal(isWriterPriority("data","query",manualQuery),false);
+assert.equal(isWriterPriority("data","commit",manualCommit),false);
+assert.equal(isWriterPriority("source","query",{...manualQuery,filters:[{...manualQuery.filters[0],value:"tweets-draft-replenishment--20261214--0130"}]}),false);
+assert.equal(isWriterPriority("source","commit",{...manualCommit,mutations:[{...manualCommit.mutations[0],id:packetId}]}),false);
+days.set(today,GENERAL_LIMIT);
+assert.equal((await dataEndpoint(send("query",manualQuery),db,"source")).status,200);
+assert.equal((await dataEndpoint(send("commit",manualCommit),db,"source")).status,200);
+days.set(today,DAILY_LIMIT);
+assert.equal((await dataEndpoint(send("commit",manualCommit),db,"source")).status,429);
