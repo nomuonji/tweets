@@ -6,7 +6,7 @@ import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { normalizedDraftText, draftTextWithHashtags } from "@/lib/services/draft-service";
 const COLLECTION="buzz_fallback_packets";
 const PORTAL="https://my-portal-agent.netlify.app/internal/tweets-writer-claim";
-const RUN=/^tweets-draft-replenishment--(\d{8})--(0430|1030|1430|2030)$/;
+const RUN=/^tweets-draft-replenishment--(\d{8})--(0430|1030|1430|2030|manual)$/;
 export const writerStageSchema=z.object({
   writerGrant:z.string().min(16).max(2048).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
   accountId:z.string().min(1).max(55).regex(/^[A-Za-z0-9_.-]+$/),
@@ -60,12 +60,12 @@ export async function stageLightweightWriter(input:unknown,store=adminDb,verify=
     const pending=await tx.get(col.where("workAccountId","==",args.accountId).where("status","in",["ready_for_harness","processing"]).limit(1));
     if(!pending.empty)throw Error("Existing unresolved Relay packet for this account");
     if(Date.now()>=claim.expiresAt*1000)throw Error("Writer claim expired");
-    tx.create(ref,{status:"ready_for_harness",staged_by:"chatgpt-routine-worker",workAccountId:args.accountId,writerRoutineRunId:claim.runId,sourceMode:"lightweight",created_at:new Date().toISOString(),lightweightWriterPacket:packet,sourceReferences:sources});
+    tx.create(ref,{status:"ready_for_harness",staged_by:"chatgpt-routine-worker",writerExecutionMode:claim.runId.endsWith("--manual")?"manual-owner-request":"scheduled",workAccountId:args.accountId,writerRoutineRunId:claim.runId,sourceMode:"lightweight",created_at:new Date().toISOString(),lightweightWriterPacket:packet,sourceReferences:sources});
     return {packetId:id,status:"ready_for_harness",replayed:false};
   });
 }
 export async function getLightweightWriterPacket(packetId:string,store=adminDb){
-  if(!/^lw-\d{8}-(0430|1030|1430|2030)-[A-Za-z0-9_-]{1,55}$/.test(packetId))throw Error("Invalid Writer packet ID");
+  if(!/^lw-\d{8}-(0430|1030|1430|2030|manual)-[A-Za-z0-9_-]{1,55}$/.test(packetId))throw Error("Invalid Writer packet ID");
   const ref=store.collection(COLLECTION).doc(packetId),snap=await ref.get();
   if(!snap.exists)return {packetId,found:false,verifiedDraftIds:[]};
   const packet=snap.get("lightweightWriterPacket");
