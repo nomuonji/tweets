@@ -180,3 +180,21 @@ assert.equal((await dataEndpoint(send("query",manualQuery),db,"source")).status,
 assert.equal((await dataEndpoint(send("commit",manualCommit),db,"source")).status,200);
 days.set(today,DAILY_LIMIT);
 assert.equal((await dataEndpoint(send("commit",manualCommit),db,"source")).status,429);
+
+// A new same-day manual request gets the same protected budget admission, not extra quota.
+for(const tag of ["manualaa0001","manualaa0002"]){
+  const rid="tweets-draft-replenishment--20261214--"+tag;
+  const pid="lw-20261214-"+tag+"-threads_example";
+  const q={...manualQuery,filters:[{...manualQuery.filters[0],value:rid}]};
+  const p={...manualPacket,writerRoutineRunId:rid,lightweightWriterPacket:{...manualPacket.lightweightWriterPacket,runId:pid}};
+  const c={...manualCommit,mutations:[{...manualCommit.mutations[0],id:pid,payload:JSON.stringify(p)}]};
+  assert.equal(isWriterPriority("source","query",q),true);
+  assert.equal(isWriterPriority("source","commit",c),true);
+  assert.equal(isWriterPriority("data","commit",c),false);
+  days.set(today,GENERAL_LIMIT);
+  assert.equal((await dataEndpoint(send("query",q),db,"source")).status,200);
+  assert.equal((await dataEndpoint(send("commit",c),db,"source")).status,200);
+  days.set(today,DAILY_LIMIT);
+  assert.equal((await dataEndpoint(send("commit",c),db,"source")).status,429);
+}
+assert.equal(isWriterPriority("source","query",{...manualQuery,filters:[{...manualQuery.filters[0],value:"tweets-draft-replenishment--20261214--manualabc"}]}),false);
