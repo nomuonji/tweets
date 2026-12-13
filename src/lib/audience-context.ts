@@ -248,6 +248,7 @@ export function audienceContext(accountId:string, characterVersion:number) {
   const route = Object.prototype.hasOwnProperty.call(routes, accountId) ? routes[accountId] : undefined;
   if (!route || route.characterVersion !== characterVersion) {
     return { status: route ? "version_mismatch" : "unmapped", consumerModelRefs: [],
+      advisoryOnly:true, authorizesPromotion:false, purchaseCondition:null,
       instruction: "Use the current account concept only. Never infer purchase intent." };
   }
   return {
