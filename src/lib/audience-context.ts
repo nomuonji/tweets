@@ -6,6 +6,7 @@ type Route = {
   returnReason:string;
   purchaseCondition:string;
   boundary:string;
+  writerAngle?:string;
 };
 const routes: Record<string, Route> = {
   "x_dekio_g": {
@@ -30,6 +31,7 @@ const routes: Record<string, Route> = {
     "boundary": "自動投稿停止中。再開権限なし"
   },
   "threads_uwaki_neko_xx": {
+    "writerAngle": "許した翌日に聞けなくなる一言",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -51,6 +53,7 @@ const routes: Record<string, Route> = {
     "boundary": "相談への不安誘導禁止。note限定案件をSNSに転用しない"
   },
   "threads_minami__renai": {
+    "writerAngle": "会う前の準備が会った後に裏目に出る瞬間",
     "characterVersion": 7,
     "consumerModelRefs": [
       {
@@ -72,6 +75,7 @@ const routes: Record<string, Route> = {
     "boundary": "私的経験の捏造禁止。フォローと購入を分ける"
   },
   "threads_chinsukedt": {
+    "writerAngle": "断る自由と代案を出す手間は誰に残るか",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -114,6 +118,7 @@ const routes: Record<string, Route> = {
     "boundary": "自動投稿停止中。再開権限なし"
   },
   "threads_otonano_reset": {
+    "writerAngle": "同じ金額でも基準日をずらすとどう読めるか",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -135,6 +140,7 @@ const routes: Record<string, Route> = {
     "boundary": "教材botと分離。既刊本文を転載しない"
   },
   "threads_plansetting": {
+    "writerAngle": "昇給分を帰宅時刻で見直す",
     "characterVersion": 4,
     "consumerModelRefs": [
       {
@@ -150,6 +156,7 @@ const routes: Record<string, Route> = {
     "boundary": "生活上の比較。転職意思やSNS掲載可を推定しない"
   },
   "threads_date_blueprints": {
+    "writerAngle": "自分も同じ条件で選ばれる側に回す",
     "characterVersion": 5,
     "consumerModelRefs": [
       {
@@ -171,6 +178,7 @@ const routes: Record<string, Route> = {
     "boundary": "傍観者への登録誘導を避ける"
   },
   "threads_silentstep2026": {
+    "writerAngle": "修飾先を一つ変えて二通りに読む",
     "characterVersion": 5,
     "consumerModelRefs": [
       {
@@ -186,6 +194,7 @@ const routes: Record<string, Route> = {
     "boundary": "教材botと分離。既刊本文を転載しない"
   },
   "threads_elk.2086006": {
+    "writerAngle": "同じ返事でも次の提案がある場合とない場合",
     "characterVersion": 3,
     "consumerModelRefs": [
       {
@@ -207,6 +216,7 @@ const routes: Record<string, Route> = {
     "boundary": "英語主体。国籍や性別から相手の意図を決めない"
   },
   "threads_jellyfish.1619959": {
+    "writerAngle": "全員が気を利かせて一人だけ困る場面",
     "characterVersion": 10,
     "consumerModelRefs": [
       {
@@ -222,6 +232,7 @@ const routes: Record<string, Route> = {
     "boundary": "題材と文体を優先。販促・フォロー獲得を目標にしない"
   },
   "threads_velvetrain8": {
+    "writerAngle": "長い条件節を外して誰が誰に通知するかを見る",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -244,8 +255,20 @@ const routes: Record<string, Route> = {
   }
 };
 
+function currentRoute(accountId:string) {
+  return Object.prototype.hasOwnProperty.call(routes, accountId) ? routes[accountId] : undefined;
+}
+
+// Project only editorial cues into the existing lightweight account read.
+export function writerHint(accountId:string, version:number): string | null {
+  const route = currentRoute(accountId);
+  if (!route?.writerAngle || route.characterVersion !== version) return null;
+  const repeat = route.returnReason === "対象外" ? "" : "／再訪:" + route.returnReason;
+  return "関心:" + route.reach + repeat + "／着眼例:" + route.writerAngle;
+}
+
 export function audienceContext(accountId:string, characterVersion:number) {
-  const route = Object.prototype.hasOwnProperty.call(routes, accountId) ? routes[accountId] : undefined;
+  const route = currentRoute(accountId);
   if (!route || route.characterVersion !== characterVersion) {
     return { status: route ? "version_mismatch" : "unmapped", consumerModelRefs: [],
       advisoryOnly:true, authorizesPromotion:false, purchaseCondition:null,
