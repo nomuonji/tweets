@@ -22,19 +22,54 @@ const smallPath=path=>typeof path==="string"&&(
   ["strategy_preparation","operator_contexts","tips"].includes(path)||
   /^strategy_preparation\/[^/]+\/tactical_studies$/.test(path)||
   /^accounts\/[^/]+\/tips$/.test(path));
+// The production account/date indexes serve this exact query shape. Only
+// bounded pages of a single account's dated, lightweight Writer batch qualify.
+// Old/non-Writer batches and arbitrary historical searches remain broad.
+function smallTrackedBatchQuery(b){
+  if(b.collectionPath!=="posts"||b.count===true||b.after!==undefined||
+    !Number.isInteger(b.limit)||b.limit<1||b.limit>200||
+    !Number.isInteger(b.offset??0)||(b.offset??0)<0||(b.offset??0)>200||
+    !Array.isArray(b.filters)||b.filters.length!==3||
+    !Array.isArray(b.orders)||b.orders.length!==1||
+    b.orders[0].field!=="created_at"||b.orders[0].direction!=="asc")return false;
+  const account=b.filters.find(f=>f.field==="account_id"&&f.op==="==");
+  const batch=b.filters.find(f=>f.field==="draft_provenance.batchId"&&f.op==="==");
+  const since=b.filters.find(f=>f.field==="created_at"&&f.op===">=");
+  if(typeof account?.value!=="string"||typeof batch?.value!=="string"||
+     typeof since?.value!=="string")return false;
+  const m=/^lw-(\d{4})(\d{2})(\d{2})-(?:0430|1030|1430|2030|manual(?:[a-z0-9]{6})?)-(.+)$/.exec(batch.value);
+  if(!m||m[4]!==account.value.replaceAll(".","-"))return false;
+  const start=Date.parse(m[1]+"-"+m[2]+"-"+m[3]+"T00:00:00+09:00");
+  return Number.isFinite(start)&&since.value===new Date(start).toISOString();
+}
+const smallCheckPath=p=>smallPath(p)||p==="accounts";
+// Idempotency receipts use an indexed document key; never classify a query of
+// the whole agent_operations collection as small.
+function smallOperationCommit(b){
+  if(!Array.isArray(b.mutations)||b.mutations.length!==1||
+     b.mutations[0].path!=="agent_operations"||
+     !/^[a-f0-9]{64}$/.test(b.mutations[0].id??"")||
+     b.mutations[0].op!=="set")return false;
+  return Array.isArray(b.checks?.collections)&&b.checks.collections.length<=1&&
+    b.checks.collections.every(c=>c.path==="agent_operations")&&
+    Array.isArray(b.checks?.documents)&&b.checks.documents.length<=1&&
+    b.checks.documents.every(c=>c.path==="agent_operations"&&c.id===b.mutations[0].id);
+}
 export function estimateReadReservation(role,operation,body,writerPriority=false){
   if(!body||body.shadow===true)return RESERVE_ROWS;
   // Writer priority is derived by the server from the existing exact staging
   // contract. Relay can execute broad historical reads, so it stays broad.
   if(role==="source"&&writerPriority)return WRITER_STAGE_RESERVE_ROWS;
+  if(operation==="query"&&smallTrackedBatchQuery(body))return SMALL_RESERVE_ROWS;
+  if(operation==="commit"&&smallOperationCommit(body))return SMALL_RESERVE_ROWS;
   if(operation==="query"&&smallPath(body.collectionPath)&&body.count!==true&&
      (body.limit??200)<=200&&(body.offset??0)<=200)return SMALL_RESERVE_ROWS;
   if(operation==="commit"&&Array.isArray(body.mutations)&&body.mutations.length>0&&
      body.mutations.length<=10&&body.mutations.every(m=>smallPath(m.path))&&
      Array.isArray(body.checks?.collections)&&body.checks.collections.length<=10&&
-     body.checks.collections.every(c=>smallPath(c.path))&&
+     body.checks.collections.every(c=>smallCheckPath(c.path))&&
      Array.isArray(body.checks?.documents)&&body.checks.documents.length<=20&&
-     body.checks.documents.every(c=>smallPath(c.path)))return SMALL_RESERVE_ROWS;
+     body.checks.documents.every(c=>smallCheckPath(c.path)))return SMALL_RESERVE_ROWS;
   return RESERVE_ROWS;
 }
 export async function reserveReadBudget(db,now=new Date(),writerPriority=false,amount=RESERVE_ROWS){

@@ -8,7 +8,7 @@ import { sourcePublisherReadiness } from "@/lib/services/d1-source-readiness";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DateTime } from "luxon";
-import { summarizeTrackedExperiment, type TrackedExperimentPost } from "@/lib/tactical-study";
+import { summarizeTrackedExperiment, lightweightTrackingStart, type TrackedExperimentPost } from "@/lib/tactical-study";
 import { adminDb } from "@/lib/firebase/admin";
 import { getAccounts, getAccount, getUsableDraftsByAccountId, fetchRecentPosts } from "@/lib/services/firestore.server";
 import { createAgentDrafts } from "@/lib/services/draft-service";
@@ -179,7 +179,13 @@ export function createTweetsMcpServer() {
 
   server.registerTool("get_strategy_priority_audit", { description: "Read research priority ranking with stale revisions, unranked candidates, malformed entries and full coverage. Does not authorize deployment.", inputSchema: {}, annotations: { readOnlyHint: true } }, async () => text(await getStrategyPriorityAudit()));
   server.registerTool("get_tactical_experiment_performance", {description:"Read published results for one exact experiment batch, account and character version; report attribution gaps, duplicate candidates, fixed 72–<78h exposure and zero-reaction counts separately. Never publishes or authorizes deployment.",inputSchema:{accountId:z.string().trim().min(1).max(256),characterVersion:z.number().int().min(1),batchId:z.string().trim().min(1).max(120),threshold:z.number().int().min(1).max(1000000000).default(100)},annotations:{readOnlyHint:true}},async ({accountId,characterVersion,batchId,threshold})=>{
-    const [posts,drafts]=await Promise.all([adminDb.collection("posts").where("draft_provenance.batchId","==",batchId).where("draft_provenance.batchId",">=",batchId).orderBy("draft_provenance.batchId","asc").get(),adminDb.collection("drafts").where("provenance.batchId","==",batchId).get()]);
+    const start=lightweightTrackingStart(batchId,accountId);
+    const matchingPosts=adminDb.collection("posts").where("draft_provenance.batchId","==",batchId);
+    // Use the existing live account/date index rather than scanning every post.
+    // Preserve the original complete query for non-Writer experiment batches.
+    const postsQuery=start?matchingPosts.where("account_id","==",accountId).where("created_at",">=",start).orderBy("created_at","asc"):
+      matchingPosts.where("draft_provenance.batchId",">=",batchId).orderBy("draft_provenance.batchId","asc");
+    const [posts,drafts]=await Promise.all([postsQuery.get(),adminDb.collection("drafts").where("provenance.batchId","==",batchId).where("target_account_id","==",accountId).get()]);
     const result=summarizeTrackedExperiment(posts.docs.map(d=>({...d.data(),id:d.id}) as TrackedExperimentPost),accountId,characterVersion,batchId,threshold);
     const published=new Set(result.rows.map(r=>r.source_draft_id));
     const pending=drafts.docs.map(d=>({id:d.id,...d.data()} as {id:string;target_account_id?:string;character_version?:number;status?:string;provenance?:{candidateId?:string;structure?:string}})).filter(d=>d.target_account_id===accountId&&d.character_version===characterVersion&&!published.has(d.id)).map(d=>({draft_id:d.id,candidate_id:d.provenance?.candidateId??null,arm:d.provenance?.structure??null,status:d.status??null}));

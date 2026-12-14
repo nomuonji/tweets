@@ -198,3 +198,23 @@ for(const tag of ["manualaa0001","manualaa0002"]){
   assert.equal((await dataEndpoint(send("commit",c),db,"source")).status,429);
 }
 assert.equal(isWriterPriority("source","query",{...manualQuery,filters:[{...manualQuery.filters[0],value:"tweets-draft-replenishment--20261214--manualabc"}]}),false);
+
+// Regression: the real failure left 44k general rows but charged 50k for an
+// indexed exact Writer batch and even a one-record idempotency receipt.
+const tracked={collectionPath:"posts",filters:[{field:"draft_provenance.batchId",op:"==",value:"lw-20261214-manual-threads_plansetting"},{field:"account_id",op:"==",value:"threads_plansetting"},{field:"created_at",op:">=",value:"2026-12-13T15:00:00.000Z"}],orders:[{field:"created_at",direction:"asc"}],limit:200,offset:0};
+const opId="a".repeat(64);
+const receipt={...body,id:"agent-op-test",checks:{collections:[{path:"agent_operations",generation:0}],documents:[{path:"agent_operations",id:opId,revision:null}]},mutations:[{path:"agent_operations",id:opId,expectedRevision:null,op:"set",payload:JSON.stringify({status:"started"}),createdAt:"2026-12-15T00:00:00Z"}]};
+const studyCommit={...metadataCommit,checks:{collections:[{path:"accounts",generation:1},{path:"strategy_preparation",generation:1}],documents:[{path:"accounts",id:accountId,revision:"rev"}]},mutations:[{...metadataCommit.mutations[0],path:"strategy_preparation/career/tactical_studies"}]};
+assert.equal(estimateReadReservation("source","query",tracked),SMALL_RESERVE_ROWS);
+assert.equal(estimateReadReservation("source","commit",receipt),SMALL_RESERVE_ROWS);
+assert.equal(estimateReadReservation("source","commit",studyCommit),SMALL_RESERVE_ROWS);
+for(const invalid of [{...tracked,count:true},{...tracked,shadow:true},{...tracked,offset:201},{...tracked,filters:tracked.filters.slice(0,2)},{...tracked,filters:tracked.filters.map(f=>f.field==="account_id"?{...f,value:"wrong"}:f)},{...tracked,filters:tracked.filters.map(f=>f.field==="created_at"?{...f,value:"1970-01-01T00:00:00Z"}:f)}])assert.equal(estimateReadReservation("source","query",invalid),RESERVE_ROWS);
+assert.equal(estimateReadReservation("source","query",{collectionPath:"agent_operations",limit:1}),RESERVE_ROWS);
+assert.equal(estimateReadReservation("source","commit",{...receipt,mutations:[...receipt.mutations,{...receipt.mutations[0],id:"b".repeat(64)}]}),RESERVE_ROWS);
+assert.equal(estimateReadReservation("source","commit",{...studyCommit,mutations:[{...studyCommit.mutations[0],path:"accounts"}]}),RESERVE_ROWS);
+days.set(today,205632);
+assert.equal((await dataEndpoint(send("query",tracked),db,"source")).status,200);
+assert.equal((await dataEndpoint(send("commit",receipt),db,"source")).status,200);
+assert.equal((await dataEndpoint(send("commit",studyCommit),db,"source")).status,200);
+assert.equal((await dataEndpoint(request("external_posts"),db,"source")).status,429);
+assert.equal(days.get(today),205632+600);

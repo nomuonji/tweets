@@ -102,3 +102,13 @@ export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],account
   return {batchId,accountId,characterVersion:version,threshold,published:rows.length,arms,rows,
     causal_effect_verified:false as const,deployment_authorized:false as const};
 }
+
+/** A lightweight packet ID includes its JST creation day. A post from this
+ * packet cannot have been published before that day. Restrict only an exact
+ * account-bound Writer ID, never older/unrelated experiment IDs. */
+export function lightweightTrackingStart(batchId:string,accountId:string):string|null {
+  const m=/^lw-(\d{4})(\d{2})(\d{2})-(?:0430|1030|1430|2030|manual(?:[a-z0-9]{6})?)-(.+)$/.exec(batchId);
+  if(!m||m[4]!==accountId.replaceAll(".","-"))return null;
+  const start=Date.parse(m[1]+"-"+m[2]+"-"+m[3]+"T00:00:00+09:00");
+  return Number.isFinite(start)?new Date(start).toISOString():null;
+}
