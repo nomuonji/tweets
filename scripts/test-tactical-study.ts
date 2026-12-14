@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
+import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,lightweightTrackingStart,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
 const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,captured_at:new Date(Date.UTC(2026,11,day)+age*3_600_000).toISOString(),metrics:{impressions:imp}}}});
 const p=[post("a",2,0,72,1),post("b",2,100,77.9,2),post("c",2,120,73,3),post("d",2,50,73,4),post("old",1,900,73,5),post("missing",null,99,73,5),post("late",2,900,78,5),post("null",2,null,73,5),post("foreign",2,900,73,5,"b")];
 const labels:TacticalLabel[]=[{post_id:"a",arm:"control"},{post_id:"b",arm:"variant"},{post_id:"c",arm:"variant"},{post_id:"d",arm:"control"}];
@@ -86,3 +86,9 @@ assert.equal(timingTracked.rows.find(r=>r.candidate_id==="missing-time")?.age_ho
 assert.equal(timingTracked.rows.find(r=>r.candidate_id==="late-time")?.status,"outside_window_or_missing_exposure");
 assert.ok(timingTracked.rows.find(r=>r.candidate_id==="rounded-in-window")!.age_hours!<78);
 console.log("Tactical experiment actual observation-time regression passed.");
+
+assert.equal(lightweightTrackingStart("lw-20261214-manual-threads_plansetting","threads_plansetting"),"2026-12-13T15:00:00.000Z");
+assert.equal(lightweightTrackingStart("lw-20261215-manualm47a01-threads_elk-2086006","threads_elk.2086006"),"2026-12-14T15:00:00.000Z");
+assert.equal(lightweightTrackingStart("lw-20261214-manual-threads_plansetting","other"),null);
+assert.equal(lightweightTrackingStart("legacy-batch","threads_plansetting"),null);
+assert.equal(lightweightTrackingStart("lw-20261314-manual-threads_plansetting","threads_plansetting"),null);
