@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { writerPacketId,verifyWriterGrant,assertWriterRunCapacity,stageLightweightWriter,getLightweightWriterPacket } from "../src/lib/services/lightweight-writer-ingress";
 import { adminDb } from "../src/lib/firebase/admin";
+import { MAX_AGENT_DRAFTS, lightweightWriterGap } from "../src/lib/services/draft-service";
+assert.equal(MAX_AGENT_DRAFTS,15);
+assert.equal(lightweightWriterGap(5),10);
+assert.equal(lightweightWriterGap(14),1);
+assert.equal(lightweightWriterGap(15),0);
+assert.equal(lightweightWriterGap(16),0);
 const runId="tweets-draft-replenishment--20261212--2030", accountId="threads_test";
 const grant="abcdefghijklmno.pqrstuvwxyz";
 const valid={writerGrant:grant,accountId,characterVersion:2,drafts:[{text:"A normal original post."}]};
@@ -62,6 +68,8 @@ async function main(){
  docs.set("buzz_fallback_packets/"+id,{...row,status:"completed"});
  await assert.rejects(stageLightweightWriter(valid,store,manualVerify),/duplicate/);
  const manualInput={...valid,drafts:[{text:"A distinct manual replenishment post."}]};
+ // A full old five-draft buffer must no longer block valid replenishment.
+ for(let i=0;i<5;i++)docs.set("drafts/stock"+i,{target_account_id:accountId,character_version:2,status:"draft",text:"Stock "+i});
  const manualStage=await stageLightweightWriter(manualInput,store,manualVerify);
  assert.equal(manualStage.packetId,manualId);
  assert.equal(docs.get("buzz_fallback_packets/"+manualId).writerExecutionMode,"manual-owner-request");
@@ -73,9 +81,10 @@ async function main(){
  const repeatInput={...valid,drafts:[{text:"Another original same-day replenishment."}]};
  await assert.rejects(stageLightweightWriter(repeatInput,store,repeatVerify),/unresolved/);
  docs.get("buzz_fallback_packets/"+manualId).status="completed";
- for(let i=0;i<5;i++)docs.set("drafts/stock"+i,{target_account_id:accountId,character_version:2,status:"draft",text:"Stock "+i});
+ for(let i=5;i<15;i++)docs.set("drafts/stock"+i,{target_account_id:accountId,character_version:2,status:"draft",text:"Stock "+i});
  await assert.rejects(stageLightweightWriter(repeatInput,store,repeatVerify),/inventory gap/);
  docs.get("drafts/stock0").status="published";
+ await assert.rejects(stageLightweightWriter({...repeatInput,drafts:[{text:"Original A."},{text:"Original B."}]},store,repeatVerify),/inventory gap/);
  assert.deepEqual(await verifyWriterGrant(grant,async()=>Response.json({authorized:true,runId:repeatRunId,expiresAt}),now),{runId:repeatRunId,expiresAt});
  assert.equal((await stageLightweightWriter(repeatInput,store,repeatVerify)).packetId,repeatId);
  assert.equal(docs.get("buzz_fallback_packets/"+repeatId).writerExecutionMode,"manual-owner-request");
