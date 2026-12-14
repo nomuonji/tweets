@@ -11,7 +11,11 @@ import { validateFinalCopyLength, approvedInventoryLimit, buzzDraftTextHash, buz
 import { isPublishingEnabled } from "@/lib/account-gates";
 import type { ExternalPostDoc } from "@/lib/types";
 
-export const MAX_AGENT_DRAFTS = 5;
+// Ordinary lightweight Writer buffer. Keep per-packet and run limits separate.
+export const MAX_AGENT_DRAFTS = 15;
+export function lightweightWriterGap(usable: number): number {
+  return Math.max(0, MAX_AGENT_DRAFTS - usable);
+}
 
 export function normalizedDraftText(value: string) {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
@@ -84,7 +88,7 @@ async function createDrafts(
     const draftSnap = await transaction.get(adminDb.collection("drafts").where("target_account_id", "==", accountId));
     const usable = draftSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as DraftDoc)
       .filter((draft) => (draft.status === "draft" || draft.status === "scheduled") && (draft.character_version ?? 1) === version);
-    // The approved immutable account receipt defines manual capacity; ordinary Relay remains capped at five.
+    // The approved immutable account receipt defines manual capacity; ordinary Relay uses its own shared stock ceiling.
     const existing = draftSnap.docs.map((doc) => doc.data() as DraftDoc);
     const affiliateProductIds = Array.from(new Set(inputs.map((input) => input.affiliate?.productId?.trim().toUpperCase()).filter((value): value is string => Boolean(value))));
     for (const productId of affiliateProductIds) {
@@ -256,7 +260,7 @@ async function createDrafts(
     for (const input of selectedInputs) {
       const text = input.text.trim(); const hashtags = input.hashtags ?? [];
       const index = inputs.indexOf(input);
-      if (lightweightPacketId && drafts.length >= Math.max(0, MAX_AGENT_DRAFTS - usable.length)) {
+      if (lightweightPacketId && drafts.length >= lightweightWriterGap(usable.length)) {
         skippedDrafts.push({ index, reason: "inventory_full" }); continue;
       }
       if (!text) throw new Error("Draft text is required.");
