@@ -142,18 +142,36 @@ export function batchUsage(results){
     results.reduce((n,r)=>n+r.meta[key],0):null;
   return {rowsRead:sum("rows_read"),rowsWritten:sum("rows_written")};
 }
-export async function settleReadBudget(db,reservation,usage){
-  if(!reservation||usage.rowsRead===null)return;
+export function budgetDiagnostic(event,reservation,reason,scope={}){
+  // Never include request payloads, document IDs, tokens or raw errors.
+  console.warn(JSON.stringify({event,reason,quotaDay:reservation.day,
+    reservationRows:reservation.amount,role:scope.role??null,
+    operation:scope.operation??null,writerPriority:scope.writerPriority??null}));
+}
+export function budgetDenied(now,reservationRows,writerPriority){
+  const day=now.toISOString().slice(0,10);
+  return {error:"data_read_budget_exhausted",reservationRows,writerPriority,
+    quotaDay:day,resetAt:new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString(),
+    providerQuotaVerified:false};
+}
+export async function settleReadBudget(db,reservation,usage,scope={}){
+  if(!reservation)return;
+  if(!Number.isSafeInteger(usage.rowsRead)||usage.rowsRead<0){
+    budgetDiagnostic("d1_budget_reservation_retained",reservation,"usage_unavailable",scope);
+    return;
+  }
   // A small allowance covers admission/control/settlement statements. Charge
   // actual overrun rather than clipping it; future requests then fail closed.
   // Minimum charge bounds the number of metering writes as well as reads.
   const delta=Math.max(200,usage.rowsRead+20)-reservation.amount;
   try{
-    await db.prepare("UPDATE data_read_budget SET charged_rows=charged_rows+? WHERE quota_day=? AND charged_rows>=?").bind(delta,reservation.day,reservation.amount).run();
+    const result=await db.prepare("UPDATE data_read_budget SET charged_rows=charged_rows+? WHERE quota_day=? AND charged_rows>=?").bind(delta,reservation.day,reservation.amount).run();
+    if(result.meta?.changes!==1)
+      budgetDiagnostic("d1_budget_settlement_unconfirmed",reservation,"update_not_confirmed",scope);
   }catch{
     // Never turn a successfully committed business transaction into a retry.
-    // The reservation remains charged if settlement could not be confirmed.
-    console.warn(JSON.stringify({event:"d1_budget_settlement_unconfirmed"}));
+    // Do not attempt a second adjustment: the first may have committed.
+    budgetDiagnostic("d1_budget_settlement_unconfirmed",reservation,"update_failed_or_unknown",scope);
   }
 }
 export function emitUsage(role,operation,path,usage){
