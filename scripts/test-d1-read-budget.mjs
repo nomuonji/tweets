@@ -262,3 +262,48 @@ assert.equal(days.get(today),DAILY_LIMIT-WRITER_STAGE_RESERVE_ROWS+200);
 assert.equal((await dataEndpoint(send("commit",relaySave),db,"relay")).status,429);
 assert.equal((await dataEndpoint(request("external_posts"),db,"relay")).status,429);
 console.log("Bounded lightweight Relay commit admission: exact packet and draft mutation shapes only.");
+
+
+// Diagnostic and recovery contracts: no raw error/ID leakage, no refund or
+// retry for an unknown outcome, and no extra read to explain admission denial.
+const savedWarn=console.warn, diagnostics=[];
+console.warn=x=>diagnostics.push(JSON.parse(x));
+try{
+  const day=new Date().toISOString().slice(0,10);
+  days.set(day,GENERAL_LIMIT);
+  const denied=await dataEndpoint(request("external_posts"),db,"data");
+  assert.equal(denied.status,429);
+  const detail=await denied.json();
+  assert.equal(detail.error,"data_read_budget_exhausted");
+  assert.equal(detail.quotaDay,day);
+  assert.equal(detail.resetAt,new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString());
+  assert.equal(detail.writerPriority,false);
+  assert.equal(detail.providerQuotaVerified,false);
+  assert.equal(days.get(day),GENERAL_LIMIT);
+  days.set(day,0);
+  const failDb={prepare:db.prepare,batch:async()=>{throw Error("data_transaction_conflict private-payload");}};
+  assert.equal((await dataEndpoint(request("external_posts"),failDb,"data")).status,409);
+  assert.equal(days.get(day),RESERVE_ROWS);
+  assert.equal(diagnostics.at(-1).reason,"transaction_conflict");
+  assert.equal(diagnostics.at(-1).reservationRows,RESERVE_ROWS);
+  const quotaDb={prepare:db.prepare,batch:async()=>{throw Error("daily read limit private-payload");}};
+  const provider=await dataEndpoint(request("external_posts"),quotaDb,"data");
+  assert.equal(provider.status,429);
+  assert.deepEqual(await provider.json(),{error:"data_provider_quota_exhausted"});
+  assert.equal(days.get(day),2*RESERVE_ROWS);
+  assert.equal(diagnostics.at(-1).reason,"provider_quota");
+  const unknownDb={prepare:db.prepare,batch:async()=>[{results:[{generation:0}],meta:{}},{results:[],meta:{}}]};
+  assert.equal((await dataEndpoint(request("external_posts"),unknownDb,"data")).status,200);
+  assert.equal(days.get(day),3*RESERVE_ROWS);
+  assert.equal(diagnostics.at(-1).reason,"usage_unavailable");
+  for(const [reason,run] of [["update_not_confirmed",async()=>({meta:{changes:0}})],
+      ["update_failed_or_unknown",async()=>{throw Error("private-payload");}]]){
+    const settlementDb={prepare:()=>({bind:()=>({run})})};
+    await settleReadBudget(settlementDb,{day,amount:RESERVE_ROWS},{rowsRead:2},{role:"data",operation:"query",writerPriority:false});
+    assert.equal(diagnostics.at(-1).event,"d1_budget_settlement_unconfirmed");
+    assert.equal(diagnostics.at(-1).reason,reason);
+    assert.equal(days.get(day),3*RESERVE_ROWS);
+  }
+  assert(!JSON.stringify(diagnostics).includes("private-payload"));
+}finally{console.warn=savedWarn;}
+console.log("D1 outage diagnostics: admission/reset, failure, missing metrics and unconfirmed settlement.");

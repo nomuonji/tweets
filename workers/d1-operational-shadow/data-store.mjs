@@ -1,6 +1,6 @@
 import {compileDocumentQuery,pathOk,idOk} from "./document-query.mjs";
 import {isWriterPriority} from "./writer-budget-priority.mjs";
-import {isBudgeted,estimateReadReservation,reserveReadBudget,settleReadBudget,batchUsage,emitUsage,readBudgetStatus} from "./read-budget.mjs";
+import {isBudgeted,estimateReadReservation,reserveReadBudget,settleReadBudget,batchUsage,emitUsage,readBudgetStatus,budgetDiagnostic,budgetDenied} from "./read-budget.mjs";
 const reply=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"}});
 const prep=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const first=async(db,sql,...args)=>prep(db,sql,...args).first();
@@ -47,6 +47,7 @@ export const READ_ONLY_CHECK_SQL=`SELECT CASE WHEN EXISTS(SELECT 1 FROM data_sto
 export async function dataEndpoint(req,db,role){
   if(!["source","scheduler","migration","validation","data","relay","refresh"].includes(role))return reply({error:"forbidden"},403);
   const path=new URL(req.url).pathname;
+  let outstandingReservation=null, budgetScope={role};
   try{
     const control=await first(db,"SELECT mode,epoch FROM data_store_control WHERE id=1");
     if(path.endsWith("/status")&&req.method==="GET")return reply({control});
@@ -64,8 +65,11 @@ export async function dataEndpoint(req,db,role){
       const budgeted=isBudgeted(role,"query",b.collectionPath);
       const writerPriority=isWriterPriority(role,"query",b);
       const reservationRows=estimateReadReservation(role,"query",b,writerPriority);
-      const reservation=budgeted?await reserveReadBudget(db,new Date(),writerPriority,reservationRows):null;
-      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted",reservationRows,writerPriority},429);
+      const admissionAt=new Date();
+      budgetScope={role,operation:"query",writerPriority};
+      const reservation=budgeted?await reserveReadBudget(db,admissionAt,writerPriority,reservationRows):null;
+      if(budgeted&&!reservation)return reply(budgetDenied(admissionAt,reservationRows,writerPriority),429);
+      outstandingReservation=reservation;
       const run=compiled=>db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,compiled.sql,...compiled.params)]);
       const narrow=recentPostWindow(b);
       let results=await run(narrow?compileDocumentQuery(narrow,"data_live_documents"):q);
@@ -77,7 +81,8 @@ export async function dataEndpoint(req,db,role){
       }
       const usage=batchUsage(allResults);
       emitUsage(role,"query",b.collectionPath,usage);
-      await settleReadBudget(db,reservation,usage);
+      await settleReadBudget(db,reservation,usage,budgetScope);
+      outstandingReservation=null;
       const generation=results[0].results[0].generation;
       if(b.expectedGeneration!==undefined&&b.expectedGeneration!==generation)return reply({error:"data_query_changed"},409);
       return reply({authority:shadow?"shadow":"d1",generation,rows:results[1].results,order:q.order,rowsRead:usage.rowsRead});
@@ -107,13 +112,17 @@ export async function dataEndpoint(req,db,role){
       const budgeted=isBudgeted(role,"commit");
       const writerPriority=isWriterPriority(role,"commit",b);
       const reservationRows=estimateReadReservation(role,"commit",b,writerPriority);
-      const reservation=budgeted?await reserveReadBudget(db,new Date(),writerPriority,reservationRows):null;
-      if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted",reservationRows,writerPriority},429);
+      const admissionAt=new Date();
+      budgetScope={role,operation:"commit",writerPriority};
+      const reservation=budgeted?await reserveReadBudget(db,admissionAt,writerPriority,reservationRows):null;
+      if(budgeted&&!reservation)return reply(budgetDenied(admissionAt,reservationRows,writerPriority),429);
+      outstandingReservation=reservation;
       if(b.mutations.length===0){
         const results=await db.batch([prep(db,READ_ONLY_CHECK_SQL,b.epoch,checks,checks)]);
         const usage=batchUsage(results);
         emitUsage(role,"validate",null,usage);
-        await settleReadBudget(db,reservation,usage);
+        await settleReadBudget(db,reservation,usage,budgetScope);
+        outstandingReservation=null;
         return results[0].results[0]?.ok===1?reply({ok:true,readOnly:true,updatedAt:now}):reply({error:"data_conflict"},409);
       }
       const results=await db.batch([
@@ -129,13 +138,18 @@ export async function dataEndpoint(req,db,role){
       ]);
       const usage=batchUsage(results);
       emitUsage(role,"commit",null,usage);
-      await settleReadBudget(db,reservation,usage);
+      await settleReadBudget(db,reservation,usage,budgetScope);
+      outstandingReservation=null;
       return reply({ok:true,revision:b.id,updatedAt:now});
     }
     return reply({error:"not_found"},404);
   }catch(e){
     const message=String(e?.message??"");
-    if(/quota|daily (?:row |read |write )?limit|rows? (?:read|written) limit|free tier daily/i.test(message))return reply({error:"data_provider_quota_exhausted"},429);
-    return reply({error:/data_transaction_conflict|data_operational_projection_not_ready|UNIQUE constraint/.test(message)?"data_conflict":"data_store_unavailable"},/data_transaction_conflict|data_operational_projection_not_ready|UNIQUE constraint/.test(message)?409:503);
+    const providerQuota=/quota|daily (?:row |read |write )?limit|rows? (?:read|written) limit|free tier daily/i.test(message);
+    const conflict=/data_transaction_conflict|data_operational_projection_not_ready|UNIQUE constraint/.test(message);
+    if(outstandingReservation)budgetDiagnostic("d1_budget_reservation_retained",outstandingReservation,
+      providerQuota?"provider_quota":conflict?"transaction_conflict":"execution_failed_or_unknown",budgetScope);
+    if(providerQuota)return reply({error:"data_provider_quota_exhausted"},429);
+    return reply({error:conflict?"data_conflict":"data_store_unavailable"},conflict?409:503);
   }
 }
