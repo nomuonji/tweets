@@ -3,7 +3,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import { getCharacterVersion } from "@/lib/character-version";
 import { isPublishingEnabled } from "@/lib/account-gates";
 import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
-import { normalizedDraftText, draftTextWithHashtags } from "@/lib/services/draft-service";
+import { lightweightWriterGap, normalizedDraftText, draftTextWithHashtags } from "@/lib/services/draft-service";
 const COLLECTION="buzz_fallback_packets";
 const PORTAL="https://my-portal-agent.netlify.app/internal/tweets-writer-claim";
 const RUN=/^tweets-draft-replenishment--(\d{8})--(0430|1030|1430|2030|manual(?:[a-z0-9]{6})?)$/;
@@ -50,7 +50,7 @@ export async function stageLightweightWriter(input:unknown,store=adminDb,verify=
     if(!account.exists||a.platform!=="threads"||!isPublishingEnabled(a)||getCharacterVersion(a)!==args.characterVersion)throw Error("Writer account disabled or character version changed");
     const current=await tx.get(store.collection("drafts").where("target_account_id","==",args.accountId));
     const usable=current.docs.filter(d=>["draft","scheduled"].includes(d.get("status"))&&(d.get("character_version")??1)===args.characterVersion).length;
-    if(args.drafts.length>Math.max(0,5-usable))throw Error("Writer inventory gap exceeded");
+    if(args.drafts.length>lightweightWriterGap(usable))throw Error("Writer inventory gap exceeded");
     const min=typeof a.minPostLength==="number"&&a.minPostLength>0?a.minPostLength:0;
     const max=Math.min(typeof a.maxPostLength==="number"&&a.maxPostLength>0?a.maxPostLength:500,500);
     const seen=new Set(current.docs.map(d=>normalizedDraftText(draftTextWithHashtags(String(d.get("text")??""),d.get("hashtags")??[]))));
