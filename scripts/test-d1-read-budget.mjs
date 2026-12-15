@@ -232,3 +232,16 @@ calls=[];ans=await dataEndpoint(send("query",{...recent,expectedGeneration:8}),p
 const validate={...body,mutations:[],checks:{collections:[{path:"posts",generation:9}],documents:[]}};
 calls=[];ans=await dataEndpoint(send("commit",validate),probeDB,"scheduler");assert.equal(ans.status,200);assert.equal((await ans.json()).readOnly,true);assert.equal(calls.length,1);assert.deepEqual(calls[0].map(x=>x.sql),[READ_ONLY_CHECK_SQL]);
 checkOK=0;ans=await dataEndpoint(send("commit",validate),probeDB,"scheduler");assert.equal(ans.status,409);
+
+// Production 0015: an exact 34h+2s padded snapshot page now reads tens of
+// rows, not thousands. Admit it without consuming the Writer-protected lane.
+const captureQuery={collectionPath:"posts",filters:[{field:"created_at",op:">=",value:"2026-12-11T09:59:59.000Z"},{field:"created_at",op:"<",value:"2026-12-12T20:00:01.000Z"}],orders:[{field:"created_at",direction:"asc"}],limit:200,offset:0};
+assert.equal(estimateReadReservation("data","query",captureQuery),SMALL_RESERVE_ROWS);
+assert.equal(estimateReadReservation("data","query",{...captureQuery,limit:101,offset:400,expectedGeneration:2}),SMALL_RESERVE_ROWS);
+for(const invalid of [{...captureQuery,count:true},{...captureQuery,shadow:true},{...captureQuery,offset:401},{...captureQuery,limit:201},{...captureQuery,after:["x"]},{...captureQuery,filters:[captureQuery.filters[0]]},{...captureQuery,filters:[captureQuery.filters[0],{...captureQuery.filters[1],value:"2026-12-13T20:00:01.000Z"}]},{...captureQuery,orders:[{field:"created_at",direction:"desc"}]}])assert.equal(estimateReadReservation("data","query",invalid),RESERVE_ROWS);
+days.set(today,GENERAL_LIMIT-SMALL_RESERVE_ROWS);
+assert.equal((await dataEndpoint(send("query",captureQuery),db,"data")).status,200);
+assert.equal(days.get(today),GENERAL_LIMIT-SMALL_RESERVE_ROWS+200);
+assert.equal((await dataEndpoint(send("query",captureQuery),db,"data")).status,429);
+assert.equal((await dataEndpoint(request("external_posts"),db,"data")).status,429);
+console.log("Fixed-age indexed snapshot query reservation: exact bounded shape, no protected-lane bypass.");
