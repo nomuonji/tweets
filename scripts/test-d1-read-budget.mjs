@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {isBudgeted,estimateReadReservation,reserveReadBudget,settleReadBudget,batchUsage,DAILY_LIMIT,GENERAL_LIMIT,RESERVE_ROWS,SMALL_RESERVE_ROWS,WRITER_STAGE_RESERVE_ROWS,readBudgetStatus} from "../workers/d1-operational-shadow/read-budget.mjs";
-import {dataEndpoint} from "../workers/d1-operational-shadow/data-store.mjs";
+import {dataEndpoint,recentPostWindow,READ_ONLY_CHECK_SQL} from "../workers/d1-operational-shadow/data-store.mjs";
 import {isWriterPriority} from "../workers/d1-operational-shadow/writer-budget-priority.mjs";
 import {webcrypto} from "node:crypto";
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -218,3 +218,17 @@ assert.equal((await dataEndpoint(send("commit",receipt),db,"source")).status,200
 assert.equal((await dataEndpoint(send("commit",studyCommit),db,"source")).status,200);
 assert.equal((await dataEndpoint(request("external_posts"),db,"source")).status,429);
 assert.equal(days.get(today),205632+600);
+
+// Exact recent query: a complete narrow page avoids the historical scan;
+// an incomplete one must fall back without losing a single old record.
+const recent={collectionPath:"posts",filters:[{field:"account_id",op:"==",value:"a"},{field:"created_at",op:">=",value:"1970-01-01T00:00:00Z"}],orders:[{field:"created_at",direction:"desc"}],limit:2};
+assert.equal(recentPostWindow(recent,new Date("2026-12-15T00:00:00Z")).filters[1].value,"2026-10-16T00:00:00Z");
+for(const bad of [{...recent,count:true},{...recent,offset:1},{...recent,after:["x"]},{...recent,shadow:true},{...recent,orders:[{field:"created_at",direction:"asc"}]}])assert.equal(recentPostWindow(bad),null);
+let narrowCount=2,calls=[],checkOK=1;
+const probeDB={prepare(sql){return {bind(...args){return {sql,args,first:async()=>sql.includes("SELECT digest")?null:{mode:"active",epoch:2}}}}},async batch(stmts){calls.push(stmts);if(stmts[0].sql===READ_ONLY_CHECK_SQL)return [{results:[{ok:checkOK}],meta:{rows_read:3,rows_written:0}}];const bounded=!stmts[1].args.includes("1970-01-01T00:00:00Z");return [{results:[{generation:9}],meta:{rows_read:1,rows_written:0}},{results:Array.from({length:bounded?narrowCount:2},(_,i)=>({id:bounded?"new"+i:"full"+i})),meta:{rows_read:bounded?4:100,rows_written:0}}]}};
+let ans=await dataEndpoint(send("query",recent),probeDB,"scheduler");assert.equal(ans.status,200);assert.deepEqual((await ans.json()).rows.map(r=>r.id),["new0","new1"]);assert.equal(calls.length,1);
+calls=[];narrowCount=1;ans=await dataEndpoint(send("query",recent),probeDB,"scheduler");let res=await ans.json();assert.deepEqual(res.rows.map(r=>r.id),["full0","full1"]);assert.equal(res.rowsRead,106);assert.equal(calls.length,2);
+calls=[];ans=await dataEndpoint(send("query",{...recent,expectedGeneration:8}),probeDB,"scheduler");assert.equal(ans.status,409);assert.equal(calls.length,1);
+const validate={...body,mutations:[],checks:{collections:[{path:"posts",generation:9}],documents:[]}};
+calls=[];ans=await dataEndpoint(send("commit",validate),probeDB,"scheduler");assert.equal(ans.status,200);assert.equal((await ans.json()).readOnly,true);assert.equal(calls.length,1);assert.deepEqual(calls[0].map(x=>x.sql),[READ_ONLY_CHECK_SQL]);
+checkOK=0;ans=await dataEndpoint(send("commit",validate),probeDB,"scheduler");assert.equal(ans.status,409);
