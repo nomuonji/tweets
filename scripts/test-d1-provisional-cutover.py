@@ -176,6 +176,25 @@ class Cutover(unittest.TestCase):
   self.assertTrue(any("idx_shadow_account_created_text" in p[3] for p in plan),plan)
   self.assertLess(new,old/5,(old,new))
   print(f"Account/date SQLite VM ticks (100 ops): before={old}, after={new}")
+ def test_read_only_validation_matches_guard(self):
+  import re
+  worker=(BASE.parents[2]/"workers/d1-operational-shadow/data-store.mjs").read_text()
+  sql=re.search(r"READ_ONLY_CHECK_SQL=\x60([\s\S]*?)\x60",worker).group(1)
+  self.commit("create-draft",[self.mutation("drafts","d",self.draft())])
+  self.commit("overlay",[self.mutation("strategy_preparation","s",{"revision":2},T)])
+  self.commit("tombstone",[self.mutation("strategy_preparation","s",None,"overlay")])
+  for path,id in [("accounts","a"),("accounts","missing"),("drafts","d"),("drafts","missing"),("strategy_preparation","s"),("strategy_preparation","missing")]:
+   revision=(self.get(path,id) or (None,None))[1]
+   for value in [revision,"wrong"]:
+    checks=json.dumps({"documents":[{"path":path,"id":id,"revision":value}],"collections":[]})
+    before=self.db.total_changes
+    ok=self.db.execute(sql,(2,checks,checks)).fetchone()[0]
+    self.assertEqual(self.db.total_changes,before)
+    self.assertEqual(ok,int(value==revision),(path,id,value))
+  good=json.dumps({"documents":[],"collections":[]})
+  self.assertEqual(self.db.execute(sql,(1,good,good)).fetchone()[0],0)
+  stale=json.dumps({"documents":[],"collections":[{"path":"drafts","generation":-1}]})
+  self.assertEqual(self.db.execute(sql,(2,stale,stale)).fetchone()[0],0)
  def test_budget_sql_with_real_sqlite(self):
   self.db.executescript((BASE/"0010_data_read_budget.sql").read_text())
   import re
