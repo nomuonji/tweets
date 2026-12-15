@@ -245,3 +245,20 @@ assert.equal(days.get(today),GENERAL_LIMIT-SMALL_RESERVE_ROWS+200);
 assert.equal((await dataEndpoint(send("query",captureQuery),db,"data")).status,429);
 assert.equal((await dataEndpoint(request("external_posts"),db,"data")).status,429);
 console.log("Fixed-age indexed snapshot query reservation: exact bounded shape, no protected-lane bypass.");
+
+// Real Relay's one-packet claim and bounded atomic draft+receipt save must not
+// reserve 50k for an indexed transaction. Unknown outcomes still retain 10k.
+const relayPacket={...packet,status:"processing"};
+const relayClaim={...body,checks:{collections:[{path:"buzz_fallback_packets",generation:1}],documents:[{path:"buzz_fallback_packets",id:packetId,revision:"r"}]},mutations:[{...body.mutations[0],expectedRevision:"r",payload:JSON.stringify(relayPacket)}]};
+const relayDraft={path:"drafts",id:"d",expectedRevision:null,op:"set",createdAt:"2026-12-12T12:00:00Z",payload:JSON.stringify({target_account_id:accountId,character_version:3,provenance:{batchId:packetId},generatedBy:"agent-hq:lightweight",text:"example",status:"scheduled"})};
+const relaySave={...relayClaim,checks:{collections:[{path:"drafts",generation:1},{path:"posts",generation:1},{path:"accounts",generation:1},{path:"buzz_fallback_packets",generation:1}],documents:relayClaim.checks.documents},mutations:[{...relayClaim.mutations[0],payload:JSON.stringify({...relayPacket,status:"completed"})},relayDraft]};
+for(const x of [relayClaim,relaySave])assert.equal(estimateReadReservation("relay","commit",x,true),WRITER_STAGE_RESERVE_ROWS);
+for(const x of [{...relaySave,mutations:[...relaySave.mutations,{...relayDraft,path:"posts"}]},{...relaySave,mutations:[relaySave.mutations[0],{...relayDraft,expectedRevision:"old"}]},{...relaySave,mutations:[relaySave.mutations[0],{...relayDraft,payload:JSON.stringify({...JSON.parse(relayDraft.payload),target_account_id:"wrong"})}]},{...relaySave,checks:{...relaySave.checks,collections:[{path:"external_posts",generation:1}]}},{...relaySave,checks:{...relaySave.checks,documents:Array(501).fill(relaySave.checks.documents[0])}}])assert.equal(estimateReadReservation("relay","commit",x,true),RESERVE_ROWS);
+assert.equal(estimateReadReservation("source","commit",relaySave,false),RESERVE_ROWS);
+assert.equal(estimateReadReservation("relay","commit",relaySave,false),RESERVE_ROWS);
+days.set(today,DAILY_LIMIT-WRITER_STAGE_RESERVE_ROWS);
+assert.equal((await dataEndpoint(send("commit",relayClaim),db,"relay")).status,200);
+assert.equal(days.get(today),DAILY_LIMIT-WRITER_STAGE_RESERVE_ROWS+200);
+assert.equal((await dataEndpoint(send("commit",relaySave),db,"relay")).status,429);
+assert.equal((await dataEndpoint(request("external_posts"),db,"relay")).status,429);
+console.log("Bounded lightweight Relay commit admission: exact packet and draft mutation shapes only.");
