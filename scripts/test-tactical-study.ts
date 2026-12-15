@@ -115,3 +115,21 @@ assert.equal(duplicates.n,2);
 assert.equal(duplicates.rows.find(r=>r.post_id==="late")?.impressions,null);
 assert.equal(duplicates.rows.find(r=>r.post_id==="null")?.impressions,null);
 console.log("Ordinary Writer cohort measurement preserves missingness and source uniqueness.");
+
+// The observation clock, not the existence of a snapshot, determines whether
+// an unmeasured record can still be captured. Missing exposure is never zero.
+const clock=new Date("2026-12-15T12:00:00Z");
+const cases=[71.99,72,77.99,78,100].map((age,i)=>({id:"age-"+i,account_id:"a",character_version:2,text:"x",created_at:new Date(clock.getTime()-age*3_600_000).toISOString(),source_draft_id:"d-"+i,draft_provenance:{batchId:writerBatch}}));
+const expired=summarizeWriterCohort(cases,"a",2,writerBatch,100,clock)!;
+assert.deepEqual(expired.rows.map(r=>r.capture_state),["not_due","due","due","missed","missed"]);
+assert.deepEqual(expired.captureCounts,{captured:0,not_due:1,due:2,missed:2,invalid_timestamp:0});
+assert.equal(expired.rows[3].status,"missed_snapshot");
+assert.equal(expired.n,0);
+assert.equal(expired.zeros,0);
+assert.equal(expired.median,null);
+const armsWithExpiry=summarizeTrackedExperiment(cases.map(p=>({...p,draft_provenance:{...p.draft_provenance,candidateId:p.id,structure:"A"}})),"a",2,writerBatch,100,clock);
+assert.deepEqual(armsWithExpiry.captureCounts,expired.captureCounts);
+assert.equal(armsWithExpiry.arms[0].captureCounts.missed,2);
+assert.equal(armsWithExpiry.rows[4].status,"missed_snapshot");
+assert.equal(armsWithExpiry.arms[0].n,0);
+console.log("Fixed-age missed-window classification regression passed.");
