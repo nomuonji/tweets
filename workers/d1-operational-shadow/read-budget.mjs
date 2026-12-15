@@ -42,6 +42,25 @@ function smallTrackedBatchQuery(b){
   const start=Date.parse(m[1]+"-"+m[2]+"-"+m[3]+"T00:00:00+09:00");
   return Number.isFinite(start)&&since.value===new Date(start).toISOString();
 }
+// Fixed-age candidates use a six-hour window padded by +/-14h and one
+// second on each side for legacy timezone spellings. Both live branches
+// have the date indexes (0015 plus idx_data_created). Restrict the small
+// reservation to the actual paginated capture shape, never broad history.
+function smallSnapshotWindowQuery(b){
+  if(b.collectionPath!=="posts"||b.count===true||b.after!==undefined||
+    !Number.isInteger(b.limit)||b.limit<1||b.limit>200||
+    !Number.isInteger(b.offset??0)||(b.offset??0)<0||(b.offset??0)>400||
+    !Array.isArray(b.filters)||b.filters.length!==2||
+    !Array.isArray(b.orders)||b.orders.length!==1||
+    b.orders[0].field!=="created_at"||b.orders[0].direction!=="asc")return false;
+  const from=b.filters.find(f=>f.field==="created_at"&&f.op===">=")?.value;
+  const until=b.filters.find(f=>f.field==="created_at"&&f.op==="<")?.value;
+  if(typeof from!=="string"||typeof until!=="string")return false;
+  const a=Date.parse(from),z=Date.parse(until);
+  return Number.isFinite(a)&&Number.isFinite(z)&&
+    from===new Date(a).toISOString()&&until===new Date(z).toISOString()&&
+    z-a===34*3_600_000+2000;
+}
 const smallCheckPath=p=>smallPath(p)||p==="accounts";
 // Idempotency receipts use an indexed document key; never classify a query of
 // the whole agent_operations collection as small.
@@ -60,7 +79,7 @@ export function estimateReadReservation(role,operation,body,writerPriority=false
   // Writer priority is derived by the server from the existing exact staging
   // contract. Relay can execute broad historical reads, so it stays broad.
   if(role==="source"&&writerPriority)return WRITER_STAGE_RESERVE_ROWS;
-  if(operation==="query"&&smallTrackedBatchQuery(body))return SMALL_RESERVE_ROWS;
+  if(operation==="query"&&(smallTrackedBatchQuery(body)||smallSnapshotWindowQuery(body)))return SMALL_RESERVE_ROWS;
   if(operation==="commit"&&smallOperationCommit(body))return SMALL_RESERVE_ROWS;
   if(operation==="query"&&smallPath(body.collectionPath)&&body.count!==true&&
      (body.limit??200)<=200&&(body.offset??0)<=200)return SMALL_RESERVE_ROWS;
