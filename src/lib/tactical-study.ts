@@ -79,7 +79,22 @@ export type TrackedExperimentPost = TacticalPost & {
   source_draft_id?:string;
   draft_provenance?:{batchId?:string;candidateId?:string;structure?:string};
 };
-export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],accountId:string,version:number,batchId:string,threshold=100){
+// Capture state is independent of experiment attribution. A closed fixed-age
+// window cannot be recovered by a later lifetime metric.
+function captureState72(createdAt:string,measured:boolean,now:Date){
+  if(measured)return "captured" as const;
+  const age=(now.getTime()-Date.parse(createdAt))/3_600_000;
+  if(!Number.isFinite(age)||age<0)return "invalid_timestamp" as const;
+  return age<72?"not_due" as const:age<78?"due" as const:"missed" as const;
+}
+function captureCounts72(rows:Array<{capture_state:string}>){
+  return {captured:rows.filter(r=>r.capture_state==="captured").length,
+    not_due:rows.filter(r=>r.capture_state==="not_due").length,
+    due:rows.filter(r=>r.capture_state==="due").length,
+    missed:rows.filter(r=>r.capture_state==="missed").length,
+    invalid_timestamp:rows.filter(r=>r.capture_state==="invalid_timestamp").length};
+}
+export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],accountId:string,version:number,batchId:string,threshold=100,now=new Date()){
   const matching=posts.filter(p=>p.account_id===accountId&&p.character_version===version&&p.draft_provenance?.batchId===batchId);
   const candidateCounts=new Map<string,number>();
   for(const p of matching){const id=p.draft_provenance?.candidateId;if(id)candidateCounts.set(id,(candidateCounts.get(id)??0)+1);}
@@ -88,18 +103,19 @@ export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],account
     const meta=p.draft_provenance!,snapshot=p.performance_snapshots?.["72h"];
     const candidateId=meta.candidateId??null,arm=meta.structure??null;
     const measured=eligibleIds.has(p.id);
+    const capture_state=captureState72(p.created_at,measured,now);
     const ageHours=typeof snapshot?.captured_at==="string"?(Date.parse(snapshot.captured_at)-Date.parse(p.created_at))/3_600_000:NaN;
-    return {post_id:p.id,source_draft_id:p.source_draft_id??null,candidate_id:candidateId,arm,created_at:p.created_at,
+    return {post_id:p.id,source_draft_id:p.source_draft_id??null,candidate_id:candidateId,arm,created_at:p.created_at,capture_state,
       age_hours:Number.isFinite(ageHours)?ageHours:null,impressions:measured?snapshot!.metrics.impressions:null,
       reactions:measured?observedReactions(snapshot!.metrics):null,
-      status:!candidateId||!arm||!p.source_draft_id?"attribution_missing":candidateCounts.get(candidateId)!>1?"duplicate_candidate":measured?"measured":snapshot?"outside_window_or_missing_exposure":"awaiting_snapshot"};
+      status:!candidateId||!arm||!p.source_draft_id?"attribution_missing":candidateCounts.get(candidateId)!>1?"duplicate_candidate":measured?"measured":snapshot?"outside_window_or_missing_exposure":capture_state==="missed"?"missed_snapshot":"awaiting_snapshot"};
   });
   const arms=Array.from(new Set(rows.map(r=>r.arm).filter((a):a is string=>!!a))).sort().map(arm=>{
     const group=rows.filter(r=>r.arm===arm);
     const measured=group.filter(r=>r.status==="measured").map(r=>({post_id:r.post_id,arm:"variant" as const,created_at:r.created_at,captured_at:null,age_hours:r.age_hours!,impressions:r.impressions!,reactions:r.reactions}));
-    return {arm,published:group.length,unmeasured:group.length-measured.length,...armSummary(measured,threshold)};
+    return {arm,published:group.length,unmeasured:group.length-measured.length,captureCounts:captureCounts72(group),...armSummary(measured,threshold)};
   });
-  return {batchId,accountId,characterVersion:version,threshold,published:rows.length,arms,rows,
+  return {batchId,accountId,characterVersion:version,threshold,published:rows.length,arms,rows,captureCounts:captureCounts72(rows),
     causal_effect_verified:false as const,deployment_authorized:false as const};
 }
 
@@ -117,7 +133,7 @@ export function lightweightTrackingStart(batchId:string,accountId:string):string
  * experiment arms. Report their fixed-age measurements separately, excluding
  * duplicated or missing source draft IDs from every measured denominator.
  * No new database reads, no inference of missing snapshots as zero. */
-export function summarizeWriterCohort(posts:TrackedExperimentPost[],accountId:string,version:number,batchId:string,threshold=100){
+export function summarizeWriterCohort(posts:TrackedExperimentPost[],accountId:string,version:number,batchId:string,threshold=100,now=new Date()){
   if(!lightweightTrackingStart(batchId,accountId))return null;
   const matching=posts.filter(p=>p.account_id===accountId&&p.character_version===version&&p.draft_provenance?.batchId===batchId);
   const counts=new Map<string,number>();
@@ -125,13 +141,14 @@ export function summarizeWriterCohort(posts:TrackedExperimentPost[],accountId:st
   const eligible=new Set(eligibleTacticalPosts(matching,accountId,version).map(p=>p.id));
   const rows=matching.map(p=>{
     const s=p.performance_snapshots?.["72h"];
-    const status=!p.source_draft_id?"missing_source_draft":counts.get(p.source_draft_id)!>1?"duplicate_source_draft":eligible.has(p.id)?"measured":s?"outside_window_or_missing_exposure":"awaiting_snapshot";
+    const capture_state=captureState72(p.created_at,eligible.has(p.id),now);
+    const status=!p.source_draft_id?"missing_source_draft":counts.get(p.source_draft_id)!>1?"duplicate_source_draft":eligible.has(p.id)?"measured":s?"outside_window_or_missing_exposure":capture_state==="missed"?"missed_snapshot":"awaiting_snapshot";
     const measured=status==="measured";
-    return {post_id:p.id,source_draft_id:p.source_draft_id??null,created_at:p.created_at,
+    return {post_id:p.id,source_draft_id:p.source_draft_id??null,created_at:p.created_at,capture_state,
       captured_at:s?.captured_at??null,age_hours:measured?(Date.parse(s!.captured_at!)-Date.parse(p.created_at))/3_600_000:null,
       impressions:measured?s!.metrics.impressions:null,reactions:measured?observedReactions(s!.metrics):null,status};
   });
   const measured=rows.filter(r=>r.status==="measured").map(r=>({post_id:r.post_id,arm:"variant" as const,created_at:r.created_at,captured_at:r.captured_at,age_hours:r.age_hours!,impressions:r.impressions!,reactions:r.reactions}));
-  return {kind:"ordinary_writer_cohort" as const,published:rows.length,unmeasured:rows.length-measured.length,rows,...armSummary(measured,threshold),
+  return {kind:"ordinary_writer_cohort" as const,published:rows.length,unmeasured:rows.length-measured.length,rows,captureCounts:captureCounts72(rows),...armSummary(measured,threshold),
     causal_effect_verified:false as const,deployment_authorized:false as const};
 }
