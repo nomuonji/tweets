@@ -74,11 +74,47 @@ function smallOperationCommit(b){
     Array.isArray(b.checks?.documents)&&b.checks.documents.length<=1&&
     b.checks.documents.every(c=>c.path==="agent_operations"&&c.id===b.mutations[0].id);
 }
+// Relay already owns the protected lane. Narrow only its exact lightweight
+// packet claim/save commits; failed/unknown outcomes remain fully charged.
+// Large, strict Harness, delete and unrelated mutations retain 50k.
+function smallLightweightRelayCommit(b){
+  if(!Array.isArray(b.mutations)||b.mutations.length<1||b.mutations.length>6||
+    !Array.isArray(b.checks?.collections)||b.checks.collections.length>4||
+    !Array.isArray(b.checks?.documents)||b.checks.documents.length>500)return false;
+  const paths=["accounts","posts","drafts","buzz_fallback_packets"];
+  if(!b.checks.collections.every(c=>paths.includes(c.path))||
+    !b.checks.documents.every(c=>paths.includes(c.path)))return false;
+  const packetMutations=b.mutations.filter(m=>m.path==="buzz_fallback_packets");
+  if(packetMutations.length!==1)return false;
+  const m=packetMutations[0];
+  if(m.op!=="set"||typeof m.expectedRevision!=="string"||
+    !/^lw-\d{8}-(?:0430|1030|1430|2030|manual(?:[a-z0-9]{6})?)-[A-Za-z0-9_-]{1,55}$/.test(m.id))return false;
+  try{
+    const p=JSON.parse(m.payload),w=p.lightweightWriterPacket;
+    if(p.sourceMode!=="lightweight"||p.staged_by!=="chatgpt-routine-worker"||
+      w?.schemaVersion!==1||w.runId!==m.id||w.accountId!==p.workAccountId||
+      !Number.isInteger(w.characterVersion)||w.characterVersion<1||
+      !Array.isArray(w.drafts)||w.drafts.length<1||w.drafts.length>5)return false;
+    const ds=b.mutations.filter(x=>x!==m);
+    if(p.status==="processing")return ds.length===0;
+    if(!["completed","needs_attention"].includes(p.status)||ds.length>w.drafts.length)return false;
+    if(p.status==="completed"&&ds.length===0)return false;
+    return ds.every(d=>{
+      if(d.path!=="drafts"||d.op!=="set"||d.expectedRevision!==null)return false;
+      const x=JSON.parse(d.payload);
+      return x.target_account_id===w.accountId&&x.character_version===w.characterVersion&&
+        x.provenance?.batchId===m.id&&x.generatedBy==="agent-hq:lightweight"&&
+        w.drafts.some(a=>typeof a.text==="string"&&a.text.trim()===x.text)&&
+        x.status==="scheduled"&&!x.affiliate_product_id&&!x.owned_content_item_id;
+    });
+  }catch{return false;}
+}
 export function estimateReadReservation(role,operation,body,writerPriority=false){
   if(!body||body.shadow===true)return RESERVE_ROWS;
   // Writer priority is derived by the server from the existing exact staging
   // contract. Relay can execute broad historical reads, so it stays broad.
   if(role==="source"&&writerPriority)return WRITER_STAGE_RESERVE_ROWS;
+  if(role==="relay"&&writerPriority&&operation==="commit"&&smallLightweightRelayCommit(body))return WRITER_STAGE_RESERVE_ROWS;
   if(operation==="query"&&(smallTrackedBatchQuery(body)||smallSnapshotWindowQuery(body)))return SMALL_RESERVE_ROWS;
   if(operation==="commit"&&smallOperationCommit(body))return SMALL_RESERVE_ROWS;
   if(operation==="query"&&smallPath(body.collectionPath)&&body.count!==true&&
