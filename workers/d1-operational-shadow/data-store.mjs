@@ -8,6 +8,42 @@ const ID=/^[a-zA-Z0-9_.:-]{1,120}$/;
 const enc=new TextEncoder();
 async function digest(s){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(s))),x=>x.toString(16).padStart(2,"0")).join("");}
 async function parse(req){const text=await req.text();if(enc.encode(text).length>1300000)throw Error("body_limit");return JSON.parse(text);}
+// Optimistic narrow window for exact recent-post queries. Returning a full
+// page proves it contains the globally newest N. Otherwise execute the
+// original query (never return a partial history as the full sample).
+export function recentPostWindow(b,now=new Date()){
+  if(b.shadow===true||b.collectionPath!=="posts"||b.count===true||b.after!==undefined||
+     (b.offset??0)!==0||!Number.isInteger(b.limit)||b.limit<1||b.limit>200||
+     !Array.isArray(b.filters)||b.filters.length<2||b.filters.length>3||
+     !Array.isArray(b.orders)||b.orders.length!==1||
+     b.orders[0].field!=="created_at"||b.orders[0].direction!=="desc")return null;
+  const account=b.filters.find(f=>f.field==="account_id"&&f.op==="=="&&typeof f.value==="string");
+  const date=b.filters.find(f=>f.field==="created_at"&&f.op===">="&&f.value==="1970-01-01T00:00:00Z");
+  if(!account||!date||b.filters.some(f=>f!==account&&f!==date&&
+    !(f.field==="character_version"&&f.op==="=="&&Number.isSafeInteger(f.value))))return null;
+  const since=new Date(now.getTime()-60*86400000).toISOString().slice(0,10)+"T00:00:00Z";
+  return {...b,filters:b.filters.map(f=>f===date?{...f,value:since}:f)};
+}
+// Same revision probes as migration 0011, but read-only transactions do not
+// need a guard row, projection triggers, or a durable mutation receipt.
+// A single SELECT validates all observations at the same SQLite snapshot.
+export const READ_ONLY_CHECK_SQL=`SELECT CASE WHEN EXISTS(SELECT 1 FROM data_store_control WHERE id=1 AND mode='active' AND epoch=?)
+ AND NOT EXISTS(SELECT 1 FROM json_each(?,'$.collections') c WHERE
+ COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=json_extract(c.value,'$.path')),0)<>json_extract(c.value,'$.generation'))
+ AND NOT EXISTS(SELECT 1 FROM json_each(?,'$.documents') c WHERE
+ (CASE json_extract(c.value,'$.path')
+ WHEN 'accounts' THEN (SELECT COALESCE(d.revision,s.source_update_time,a.source_revision)
+   FROM publisher_accounts a
+   LEFT JOIN data_documents d ON d.collection_path='accounts' AND d.id=a.id
+   LEFT JOIN document_shadow s ON s.collection_path='accounts' AND s.id=a.id
+   WHERE a.id=json_extract(c.value,'$.id'))
+ WHEN 'drafts' THEN (SELECT source_revision||':'||state FROM publisher_drafts
+   WHERE id=json_extract(c.value,'$.id') AND state NOT IN ('published','cancelled'))
+ ELSE COALESCE(
+   (SELECT revision FROM data_documents WHERE collection_path=json_extract(c.value,'$.path') AND id=json_extract(c.value,'$.id')),
+   (SELECT s.source_update_time FROM document_shadow s WHERE s.collection_path=json_extract(c.value,'$.path') AND s.id=json_extract(c.value,'$.id')
+    AND NOT EXISTS(SELECT 1 FROM data_deleted_documents t WHERE t.collection_path=s.collection_path AND t.id=s.id)))
+ END) IS NOT json_extract(c.value,'$.revision')) THEN 1 ELSE 0 END AS ok`;
 export async function dataEndpoint(req,db,role){
   if(!["source","scheduler","migration","validation","data","relay","refresh"].includes(role))return reply({error:"forbidden"},403);
   const path=new URL(req.url).pathname;
@@ -30,13 +66,21 @@ export async function dataEndpoint(req,db,role){
       const reservationRows=estimateReadReservation(role,"query",b,writerPriority);
       const reservation=budgeted?await reserveReadBudget(db,new Date(),writerPriority,reservationRows):null;
       if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted",reservationRows,writerPriority},429);
-      const results=await db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,q.sql,...q.params)]);
-      const usage=batchUsage(results);
+      const run=compiled=>db.batch([prep(db,"SELECT COALESCE((SELECT generation FROM data_collection_versions WHERE collection_path=?),0) AS generation",b.collectionPath),prep(db,compiled.sql,...compiled.params)]);
+      const narrow=recentPostWindow(b);
+      let results=await run(narrow?compileDocumentQuery(narrow,"data_live_documents"):q);
+      let allResults=results;
+      if(narrow&&results[1].results.length<b.limit&&
+        (b.expectedGeneration===undefined||b.expectedGeneration===results[0].results[0].generation)){
+        results=await run(q);
+        allResults=[...allResults,...results];
+      }
+      const usage=batchUsage(allResults);
       emitUsage(role,"query",b.collectionPath,usage);
       await settleReadBudget(db,reservation,usage);
       const generation=results[0].results[0].generation;
       if(b.expectedGeneration!==undefined&&b.expectedGeneration!==generation)return reply({error:"data_query_changed"},409);
-      return reply({authority:shadow?"shadow":"d1",generation,rows:results[1].results,order:q.order,rowsRead:results[1].meta?.rows_read??null});
+      return reply({authority:shadow?"shadow":"d1",generation,rows:results[1].results,order:q.order,rowsRead:usage.rowsRead});
     }
     if(path.endsWith("/get")){
       if(control.mode!=="active"||!pathOk(b.collectionPath)||!idOk(b.id))return reply({error:"invalid_or_inactive"},409);
@@ -65,6 +109,13 @@ export async function dataEndpoint(req,db,role){
       const reservationRows=estimateReadReservation(role,"commit",b,writerPriority);
       const reservation=budgeted?await reserveReadBudget(db,new Date(),writerPriority,reservationRows):null;
       if(budgeted&&!reservation)return reply({error:"data_read_budget_exhausted",reservationRows,writerPriority},429);
+      if(b.mutations.length===0){
+        const results=await db.batch([prep(db,READ_ONLY_CHECK_SQL,b.epoch,checks,checks)]);
+        const usage=batchUsage(results);
+        emitUsage(role,"validate",null,usage);
+        await settleReadBudget(db,reservation,usage);
+        return results[0].results[0]?.ok===1?reply({ok:true,readOnly:true,updatedAt:now}):reply({error:"data_conflict"},409);
+      }
       const results=await db.batch([
         prep(db,"INSERT INTO data_commit_guards VALUES(?,?,?,?)",b.id,b.epoch,checks,mutations),
         // Do not scan the overlay on ordinary set-only commits. Explicit
