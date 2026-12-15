@@ -112,3 +112,26 @@ export function lightweightTrackingStart(batchId:string,accountId:string):string
   const start=Date.parse(m[1]+"-"+m[2]+"-"+m[3]+"T00:00:00+09:00");
   return Number.isFinite(start)?new Date(start).toISOString():null;
 }
+
+/** Ordinary Writer cohorts have exact batch/draft attribution, not assigned
+ * experiment arms. Report their fixed-age measurements separately, excluding
+ * duplicated or missing source draft IDs from every measured denominator.
+ * No new database reads, no inference of missing snapshots as zero. */
+export function summarizeWriterCohort(posts:TrackedExperimentPost[],accountId:string,version:number,batchId:string,threshold=100){
+  if(!lightweightTrackingStart(batchId,accountId))return null;
+  const matching=posts.filter(p=>p.account_id===accountId&&p.character_version===version&&p.draft_provenance?.batchId===batchId);
+  const counts=new Map<string,number>();
+  for(const p of matching)if(p.source_draft_id)counts.set(p.source_draft_id,(counts.get(p.source_draft_id)??0)+1);
+  const eligible=new Set(eligibleTacticalPosts(matching,accountId,version).map(p=>p.id));
+  const rows=matching.map(p=>{
+    const s=p.performance_snapshots?.["72h"];
+    const status=!p.source_draft_id?"missing_source_draft":counts.get(p.source_draft_id)!>1?"duplicate_source_draft":eligible.has(p.id)?"measured":s?"outside_window_or_missing_exposure":"awaiting_snapshot";
+    const measured=status==="measured";
+    return {post_id:p.id,source_draft_id:p.source_draft_id??null,created_at:p.created_at,
+      captured_at:s?.captured_at??null,age_hours:measured?(Date.parse(s!.captured_at!)-Date.parse(p.created_at))/3_600_000:null,
+      impressions:measured?s!.metrics.impressions:null,reactions:measured?observedReactions(s!.metrics):null,status};
+  });
+  const measured=rows.filter(r=>r.status==="measured").map(r=>({post_id:r.post_id,arm:"variant" as const,created_at:r.created_at,captured_at:r.captured_at,age_hours:r.age_hours!,impressions:r.impressions!,reactions:r.reactions}));
+  return {kind:"ordinary_writer_cohort" as const,published:rows.length,unmeasured:rows.length-measured.length,rows,...armSummary(measured,threshold),
+    causal_effect_verified:false as const,deployment_authorized:false as const};
+}
