@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,lightweightTrackingStart,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
+import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,summarizeWriterCohort,lightweightTrackingStart,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
 const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,captured_at:new Date(Date.UTC(2026,11,day)+age*3_600_000).toISOString(),metrics:{impressions:imp}}}});
 const p=[post("a",2,0,72,1),post("b",2,100,77.9,2),post("c",2,120,73,3),post("d",2,50,73,4),post("old",1,900,73,5),post("missing",null,99,73,5),post("late",2,900,78,5),post("null",2,null,73,5),post("foreign",2,900,73,5,"b")];
 const labels:TacticalLabel[]=[{post_id:"a",arm:"control"},{post_id:"b",arm:"variant"},{post_id:"c",arm:"variant"},{post_id:"d",arm:"control"}];
@@ -92,3 +92,26 @@ assert.equal(lightweightTrackingStart("lw-20261215-manualm47a01-threads_elk-2086
 assert.equal(lightweightTrackingStart("lw-20261214-manual-threads_plansetting","other"),null);
 assert.equal(lightweightTrackingStart("legacy-batch","threads_plansetting"),null);
 assert.equal(lightweightTrackingStart("lw-20261314-manual-threads_plansetting","threads_plansetting"),null);
+
+// Ordinary Writer records have no candidateId or arm. The exact batch/source
+// linkage is sufficient for descriptive measurement, never an experiment.
+const writerBatch="lw-20261201-manual-a";
+const writerPosts=observed.map(x=>({...x,source_draft_id:"draft-"+x.id,draft_provenance:{batchId:x.id==="d"?"other":writerBatch}}));
+const cohort=summarizeWriterCohort(writerPosts,"a",2,writerBatch)!;
+assert.equal(cohort.published,5);
+assert.equal(cohort.n,3);
+assert.equal(cohort.unmeasured,2);
+assert.equal(cohort.median,100);
+assert.equal(cohort.zeros,1);
+assert.equal(cohort.zeroReactions,2);
+assert.equal(cohort.reactionSum,4);
+assert.equal(cohort.causal_effect_verified,false);
+assert.equal(summarizeTrackedExperiment(writerPosts,"a",2,writerBatch).arms.length,0);
+assert.equal(summarizeWriterCohort(writerPosts,"a",2,"trial"),null);
+const duplicates=summarizeWriterCohort([...writerPosts,{...writerPosts[1],id:"duplicate"}, {...writerPosts[2],id:"missing-draft",source_draft_id:undefined}],"a",2,writerBatch)!;
+assert.equal(duplicates.rows.filter(r=>r.status==="duplicate_source_draft").length,2);
+assert.equal(duplicates.rows.filter(r=>r.status==="missing_source_draft").length,1);
+assert.equal(duplicates.n,2);
+assert.equal(duplicates.rows.find(r=>r.post_id==="late")?.impressions,null);
+assert.equal(duplicates.rows.find(r=>r.post_id==="null")?.impressions,null);
+console.log("Ordinary Writer cohort measurement preserves missingness and source uniqueness.");
