@@ -20,8 +20,8 @@ import { createAgentDrafts, createLightweightRelayDrafts } from "@/lib/services/
 
 const COLLECTION = "buzz_fallback_packets";
 const LEASE_MINUTES = 45;
-// Four packets match the existing four-account HQ Writer contract.
-const MAX_PACKETS_PER_RUN = 4;
+// Match the Writer's six-account limit; its total draft cap remains twenty.
+const MAX_PACKETS_PER_RUN = 6;
 
 type Claimed = { id: string; packet: unknown; compact: unknown; lightweight: unknown };
 const LightweightWriterSchema = z.object({
