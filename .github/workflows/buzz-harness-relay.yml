@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "scripts/consume-buzz-packets.ts"
+      - "scripts/scheduled-threads-refill.ts"
       - ".github/workflows/buzz-harness-relay.yml"
       # Explicit, content-free wake-up written only after a packet is staged.
       - ".github/relay-wake/buzz.json"
