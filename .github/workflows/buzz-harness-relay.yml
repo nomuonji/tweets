@@ -6,7 +6,6 @@ on:
     branches: [main]
     paths:
       - "scripts/consume-buzz-packets.ts"
-      - "scripts/scheduled-threads-refill.ts"
       - ".github/workflows/buzz-harness-relay.yml"
       # Explicit, content-free wake-up written only after a packet is staged.
       - ".github/relay-wake/buzz.json"
@@ -14,8 +13,6 @@ on:
     # Hourly check of privately staged Agent HQ packets. No new ChatGPT task.
     # Avoid minute 0, where GitHub scheduled workflows are frequently delayed.
     - cron: "23 * * * *"
-    # Existing four draft refill slots, in UTC.
-    - cron: "30 1,5,11,19 * * *"
 
 concurrency:
   group: agent-hq-buzz-harness-relay
@@ -39,19 +36,6 @@ jobs:
           node-version: "20"
           cache: "npm"
       - run: npm ci
-      - name: Generate scheduled Threads refill
-        id: refill
-        if: github.event_name == 'schedule' && github.event.schedule == '30 1,5,11,19 * * *'
-        continue-on-error: true
-        run: npx tsx scripts/scheduled-threads-refill.ts stage
-        env:
-          REFILL_SCHEDULE: ${{ github.event.schedule }}
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
-          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
-          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
-          GEMINI_MODELS: ${{ vars.GEMINI_MODELS }}
       - name: Validate and save authorized Threads drafts (v2 without external review)
         run: npx tsx scripts/consume-buzz-packets.ts
         env:
@@ -61,13 +45,3 @@ jobs:
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
           GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
           GEMINI_MODELS: ${{ vars.GEMINI_MODELS }}
-      - name: Reconcile scheduled refill receipts
-        id: reconcile
-        if: always() && github.event_name == 'schedule' && github.event.schedule == '30 1,5,11,19 * * *'
-        run: npx tsx scripts/scheduled-threads-refill.ts finish
-        env:
-          REFILL_SCHEDULE: ${{ github.event.schedule }}
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      - name: Report refill generation failure
-        if: always() && steps.refill.outcome == 'failure'
-        run: exit 1
