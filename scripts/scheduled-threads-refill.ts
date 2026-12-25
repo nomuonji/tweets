@@ -103,7 +103,7 @@ async function finish() {
     try { tracked.push(await getLightweightWriterPacket(packetId)); }
     catch { tracked.push({ packetId, status: "readback_failed", verifiedDraftIds: [] }); }
   }
-  const ids = [...new Set(tracked.flatMap(p => p.verifiedDraftIds || []))];
+  const ids = Array.from(new Set<string>(tracked.flatMap(p => p.verifiedDraftIds || [])));
   const pending = tracked.filter(p => p.status !== "completed").map(p => p.packetId);
   const ok = state.errors.length === 0 && pending.length === 0 && (ids.length > 0 || state.packets.length === 0);
   const result = {
