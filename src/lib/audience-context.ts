@@ -53,26 +53,20 @@ const routes: Record<string, Route> = {
     "boundary": "相談への不安誘導禁止。note限定案件をSNSに転用しない"
   },
   "threads_minami__renai": {
-    "writerAngle": "会う前の準備が会った後に裏目に出る瞬間",
-    "characterVersion": 7,
+    "writerAngle": "親密な時間のあと、もう少し一緒にいたいと言い出せない一言",
+    "characterVersion": 8,
     "consumerModelRefs": [
       {
         "id": "romance-observer-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
-      },
-      {
-        "id": "marriage-search-consumer",
-        "version": "0.1",
-        "revision": 1,
-        "role": "contrast"
       }
     ],
-    "reach": "表向きの平静と内心の小さなずれ",
-    "returnReason": "結論を押し付けない異なる視点",
-    "purchaseCondition": "有料導線を前提にしない",
-    "boundary": "私的経験の捏造禁止。フォローと購入を分ける"
+    "reach": "親密な場面で平静を装う一言と本音のずれ",
+    "returnReason": "同じ一言の受け取り方の違い",
+    "purchaseCondition": "購入意図は未確認。親密さへの反応から相談や商品購入を推定しない",
+    "boundary": "本人指定の成人の非露骨な恋愛本音を維持。架空の実体験や属性の一般化、広告目的の不安喚起をしない"
   },
   "threads_chinsukedt": {
     "writerAngle": "趣味を休んで合わせたのに暇だと思われる",
@@ -194,26 +188,26 @@ const routes: Record<string, Route> = {
     "boundary": "教材botと分離。既刊本文を転載しない"
   },
   "threads_elk.2086006": {
-    "writerAngle": "同じ返事でも次の提案がある場合とない場合",
-    "characterVersion": 3,
+    "writerAngle": "別れ際の「また会えたら」を英語でどう確かめるか",
+    "characterVersion": 4,
     "consumerModelRefs": [
       {
         "id": "japan-context-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
       },
       {
         "id": "romance-observer-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "contrast"
       }
     ],
-    "reach": "直訳で消える状況の違い",
-    "returnReason": "英語で場面別の別解と自然な聞き返し",
-    "purchaseCondition": "本人が会話練習を望む場合に限り場面別教材",
-    "boundary": "英語主体。国籍や性別から相手の意図を決めない"
+    "reach": "日本語の一言が関係と場面で違って聞こえる",
+    "returnReason": "英語で別解と確かめる一言が分かる",
+    "purchaseCondition": "未確認。文化への関心から交際希望や教材購入を推定しない",
+    "boundary": "英語主体、成人の非露骨な会話。婉曲表現や沈黙を同意と解釈せず、成人サービスへ誘導しない"
   },
   "threads_jellyfish.1619959": {
     "writerAngle": "口コミを吟味しすぎて何を買うか忘れる小話",
