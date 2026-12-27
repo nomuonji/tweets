@@ -1,4 +1,4 @@
-import type { PostMetrics, PostPerformanceSnapshot } from "@/lib/types";
+import type { Platform, PostMetrics, PostPerformanceSnapshot } from "@/lib/types";
 
 export type PerformanceWindow = "24h" | "72h";
 export type PerformanceSnapshotUpdate = Partial<
@@ -70,6 +70,25 @@ export function hasCapturedThreadsInsights(
 ): snapshot is PostPerformanceSnapshot {
   return hasUsablePerformanceSnapshot(createdAt, snapshot, window) &&
     snapshot.exposure_metric === "views" && snapshot.capture_source === "threads_insights";
+}
+
+/** Keep fixed-age exposure for pattern analysis, but do not turn legacy or
+ * list-sourced placeholder counters into observed reactions. */
+export function metricsForPatternSnapshot(
+  createdAt: string,
+  snapshot: PostPerformanceSnapshot,
+  window: PerformanceWindow,
+  platform: Platform,
+): PostMetrics {
+  if (platform !== "threads" ||
+      (hasCapturedThreadsInsights(createdAt, snapshot, window) &&
+       Array.isArray(snapshot.metrics.reaction_counters_missing))) {
+    return snapshot.metrics;
+  }
+  return {
+    ...snapshot.metrics,
+    reaction_counters_missing: ["likes", "replies", "reposts_or_rethreads", "quotes"],
+  };
 }
 
 /** Keep the first usable checkpoint, except that a direct Threads Insights
