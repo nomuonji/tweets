@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,summarizeWriterCohort,lightweightTrackingStart,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
+import {observedReactions,bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,summarizeWriterCohort,lightweightTrackingStart,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
 const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,captured_at:new Date(Date.UTC(2026,11,day)+age*3_600_000).toISOString(),metrics:{impressions:imp}}}});
 const p=[post("a",2,0,72,1),post("b",2,100,77.9,2),post("c",2,120,73,3),post("d",2,50,73,4),post("old",1,900,73,5),post("missing",null,99,73,5),post("late",2,900,78,5),post("null",2,null,73,5),post("foreign",2,900,73,5,"b")];
 const labels:TacticalLabel[]=[{post_id:"a",arm:"control"},{post_id:"b",arm:"variant"},{post_id:"c",arm:"variant"},{post_id:"d",arm:"control"}];
@@ -29,7 +29,10 @@ assert.equal(summarizeTacticalObservations(rows.filter(r=>r.impressions===0)).ov
 assert.equal(summarizeTacticalObservations([]).overall.control.median,null);
 // Zero exposure is not zero reaction, and missing counters cannot be
 // counted as successful or unsuccessful content.
-const observed=p.map(x=>({...x,performance_snapshots:{"72h":{...x.performance_snapshots!["72h"]!,metrics:{...x.performance_snapshots!["72h"]!.metrics,...(x.id==="a"?{likes:0,replies:0,reposts_or_rethreads:0}:x.id==="b"?{likes:0,replies:0,reposts_or_rethreads:0}:x.id==="c"?{likes:2,replies:1,reposts_or_rethreads:0,quotes:1}:{})}}}}));
+const observed=p.map(x=>({...x,performance_snapshots:{"72h":{...x.performance_snapshots!["72h"]!,capture_source:"threads_insights" as const,metrics:{...x.performance_snapshots!["72h"]!.metrics,...(x.id==="a"||x.id==="b"?{likes:0,replies:0,reposts_or_rethreads:0,quotes:0,reaction_counters_missing:[]}:x.id==="c"?{likes:2,replies:1,reposts_or_rethreads:0,quotes:1,reaction_counters_missing:[]}:{})}}}}));
+// A legacy list snapshot can falsely claim complete coverage with placeholder zeros.
+const legacy={...observed[0],performance_snapshots:{"72h":{...observed[0].performance_snapshots["72h"],capture_source:undefined}}};
+assert.equal(bindTacticalObservations([legacy],"a",2,[{post_id:"a",arm:"control"}])[0].reactions,null);
 const tracked=bindTacticalObservations(observed,"a",2,labels);
 assert.deepEqual(tracked.map(x=>x.reactions),[0,0,4,null]);
 const reactions=summarizeTacticalObservations(tracked,100,5).overall;
@@ -133,3 +136,10 @@ assert.equal(armsWithExpiry.arms[0].captureCounts.missed,2);
 assert.equal(armsWithExpiry.rows[4].status,"missed_snapshot");
 assert.equal(armsWithExpiry.arms[0].n,0);
 console.log("Fixed-age missed-window classification regression passed.");
+
+// Legacy snapshots and incomplete counters must not enter the reaction denominator.
+const zeros={likes:0,replies:0,reposts_or_rethreads:0,quotes:0};
+assert.equal(observedReactions(zeros),null);
+assert.equal(observedReactions({...zeros,reaction_counters_missing:["quotes"]}),null);
+assert.equal(observedReactions({...zeros,quotes:null,reaction_counters_missing:[]}),null);
+assert.equal(observedReactions({...zeros,reaction_counters_missing:[]}),0);

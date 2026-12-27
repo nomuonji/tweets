@@ -5,7 +5,7 @@ import "./test-owned-content-clicks";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
-import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot, selectPerformanceSnapshotWrites } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot, hasCapturedThreadsInsights, selectPerformanceSnapshotWrites } from "@/lib/performance-snapshots";
 import type { PostMetrics } from "@/lib/types";
 
 const activeWithDiscoveryOff = {
@@ -324,4 +324,19 @@ assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),{"72h":firs
 assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),{"72h":{...first,captured_at:"invalid"}},{"72h":second}),{"performance_snapshots.72h":second});
 assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),undefined,{"72h":{...second,metrics:{...second.metrics,impressions:null}}}),{});
 assert.deepEqual(selectPerformanceSnapshotWrites(createdAtForAge(72),undefined,{"72h":second}),{"performance_snapshots.72h":second});
+// A list sync may win the race with direct Insights. Legacy `missing: []`
+ // is not evidence of complete coverage. The direct capture replaces the
+ // entire checkpoint once, in either write order, while still in the window.
+for (const window of ["24h","72h"] as const) {
+  const age=window==="24h"?24:72;
+  const created=createdAtForAge(age);
+  const list=buildPerformanceSnapshotUpdate(created,{...metrics,reaction_counters_missing:[]},"views",now)[window]!;
+  const direct=buildPerformanceSnapshotUpdate(created,{...metrics,reaction_counters_missing:[]},"views",new Date(now.getTime()+1000),"threads_insights")[window]!;
+  assert.equal(hasCapturedThreadsInsights(created,list,window),false);
+  assert.equal(hasCapturedThreadsInsights(created,direct,window),true);
+  assert.deepEqual(selectPerformanceSnapshotWrites(created,{[window]:list},{[window]:direct}),{["performance_snapshots."+window]:direct});
+  assert.deepEqual(selectPerformanceSnapshotWrites(created,{[window]:direct},{[window]:list}),{});
+  assert.deepEqual(selectPerformanceSnapshotWrites(created,{[window]:direct},{[window]:direct}),{});
+  assert.equal(hasCapturedThreadsInsights(created,{...direct,captured_at:new Date(now.getTime()+6*3600000).toISOString()},window),false);
+}
 console.log("First valid fixed-age checkpoint preservation passed.");

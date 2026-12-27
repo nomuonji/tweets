@@ -14,9 +14,12 @@ on:
       - "package-lock.json"
       - "scripts/analyze-patterns.ts"
       - "scripts/analyze-legacy-cohorts.ts"
+      - "scripts/capture-performance-snapshots.ts"
       - "scripts/test-performance-learning.ts"
       - "scripts/test-performance-cohorts.ts"
       - "scripts/test-tactical-study.ts"
+      - "scripts/test-writer-feedback.ts"
+      - "src/lib/writer-feedback.ts"
       - "src/lib/tactical-study.ts"
       - "src/lib/performance-cohorts.ts"
       - "scripts/test-generation-fallback.ts"
@@ -68,6 +71,8 @@ on:
       - "scripts/analyze-legacy-cohorts.ts"
       - "scripts/test-performance-cohorts.ts"
       - "scripts/test-tactical-study.ts"
+      - "scripts/test-writer-feedback.ts"
+      - "src/lib/writer-feedback.ts"
       - "src/lib/tactical-study.ts"
       - "src/lib/performance-cohorts.ts"
       - "src/app/api/gemini/generate/route.ts"
@@ -115,6 +120,9 @@ jobs:
 
       - name: Tactical experiment evidence regression
         run: npm run test:tactical-study
+
+      - name: Writer feedback source coverage regression
+        run: npx tsx scripts/test-writer-feedback.ts
 
       - name: Batch generation and provider fallback tests
         run: npm run test:generation-fallback

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseThreadsPostInsights } from "@/lib/platforms/threads";
+import { mapThreadsItemMetrics, parseThreadsPostInsights } from "@/lib/platforms/threads";
 import { resolveThreadsOAuthScopes } from "@/lib/oauth/threads-scopes";
 
 const parsed = parseThreadsPostInsights({
@@ -50,3 +50,10 @@ assert.equal(partial.impressions,100);
 assert.equal(partial.likes,0);
 assert.deepEqual(partial.reaction_counters_missing,["replies","reposts_or_rethreads","quotes"]);
 console.log("Threads partial reaction coverage regression passed.");
+
+// List responses can omit quotes even when the other counters are present.
+const listMetrics=mapThreadsItemMetrics({id:"post",timestamp:"2026-12-01T00:00:00Z",like_count:0,reply_count:0,repost_count:0});
+assert.deepEqual(listMetrics.reaction_counters_missing,["quotes"]);
+const completeListMetrics=mapThreadsItemMetrics({id:"post",timestamp:"2026-12-01T00:00:00Z",like_count:0,reply_count:0,repost_count:0,insights:{data:[{name:"quotes",period:"lifetime",values:[{value:0}],title:"",description:"",id:"q"}]}});
+assert.deepEqual(completeListMetrics.reaction_counters_missing,[]);
+assert.equal(completeListMetrics.quotes,0);

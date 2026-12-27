@@ -5,16 +5,24 @@ export type TacticalArm = "control" | "variant";
 export type TacticalLabel = {post_id:string; arm:TacticalArm};
 export type TacticalPost = {
   id:string; account_id:string; character_version?:number; created_at:string; text:string;
-  performance_snapshots?:{"72h"?:{age_hours:number;captured_at?:string;metrics:{impressions:number|null;likes?:number|null;replies?:number|null;reposts_or_rethreads?:number|null;quotes?:number|null;reaction_counters_missing?:ReactionCounter[]}}};
+  performance_snapshots?:{"72h"?:{age_hours:number;captured_at?:string;capture_source?:"threads_insights";metrics:{impressions:number|null;likes?:number|null;replies?:number|null;reposts_or_rethreads?:number|null;quotes?:number|null;reaction_counters_missing?:ReactionCounter[]}}};
 };
 export type TacticalObservation = {post_id:string;arm:TacticalArm;created_at:string;captured_at:string|null;age_hours:number;impressions:number;reactions?:number|null};
-// An absent required counter is unknown, not zero. Quotes are optional in the
-// platform's PostMetrics contract; omit them from the observed sum if absent.
+// Older snapshots can contain compatibility zeros without coverage metadata.
+// Only count reactions when every counter was explicitly observed.
 export function observedReactions(m: {likes?:number|null;replies?:number|null;reposts_or_rethreads?:number|null;quotes?:number|null;reaction_counters_missing?:ReactionCounter[]}):number|null {
-  if(m.reaction_counters_missing?.length)return null;
-  const values=[m.likes,m.replies,m.reposts_or_rethreads,m.quotes??0];
-  if(!values.every(v=>typeof v==="number"&&Number.isFinite(v)&&v>=0))return null;
+  if(!Array.isArray(m.reaction_counters_missing)||m.reaction_counters_missing.length)return null;
+  const values=[m.likes,m.replies,m.reposts_or_rethreads,m.quotes];
+  if(!values.every(v=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0))return null;
   return (values as number[]).reduce((a,b)=>a+b,0);
+}
+/** Historical list snapshots may have `missing: []` with placeholder zeros.
+ * The source marker is required even when the counters claim full coverage. */
+export function observedSnapshotReactions(snapshot: {
+  capture_source?: "threads_insights";
+  metrics: Parameters<typeof observedReactions>[0];
+} | undefined): number | null {
+  return snapshot?.capture_source === "threads_insights" ? observedReactions(snapshot.metrics) : null;
 }
 export const eligibleTacticalPosts = (posts:TacticalPost[],account:string,version:number) => posts.filter(p=>{
   const s=p.performance_snapshots?.["72h"];
@@ -29,7 +37,7 @@ export function bindTacticalObservations(posts:TacticalPost[],account:string,ver
   if(by.size!==labels.length||by.size!==ids.size||labels.some(l=>!ids.has(l.post_id)||!["control","variant"].includes(l.arm)))throw Error("Classify every eligible post exactly once; no cherry-picking or foreign posts");
   return eligible.map(p=>{
     const s=p.performance_snapshots!["72h"]!;
-    return {post_id:p.id,arm:by.get(p.id)!,created_at:p.created_at,captured_at:s.captured_at??null,age_hours:(Date.parse(s.captured_at!)-Date.parse(p.created_at))/3_600_000,impressions:s.metrics.impressions!,reactions:observedReactions(s.metrics)};
+    return {post_id:p.id,arm:by.get(p.id)!,created_at:p.created_at,captured_at:s.captured_at??null,age_hours:(Date.parse(s.captured_at!)-Date.parse(p.created_at))/3_600_000,impressions:s.metrics.impressions!,reactions:observedSnapshotReactions(s)};
   }).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)||a.post_id.localeCompare(b.post_id));
 }
 function armSummary(rows:TacticalObservation[],threshold:number) {
@@ -107,7 +115,7 @@ export function summarizeTrackedExperiment(posts:TrackedExperimentPost[],account
     const ageHours=typeof snapshot?.captured_at==="string"?(Date.parse(snapshot.captured_at)-Date.parse(p.created_at))/3_600_000:NaN;
     return {post_id:p.id,source_draft_id:p.source_draft_id??null,candidate_id:candidateId,arm,created_at:p.created_at,capture_state,
       age_hours:Number.isFinite(ageHours)?ageHours:null,impressions:measured?snapshot!.metrics.impressions:null,
-      reactions:measured?observedReactions(snapshot!.metrics):null,
+      reactions:measured?observedSnapshotReactions(snapshot):null,
       status:!candidateId||!arm||!p.source_draft_id?"attribution_missing":candidateCounts.get(candidateId)!>1?"duplicate_candidate":measured?"measured":snapshot?"outside_window_or_missing_exposure":capture_state==="missed"?"missed_snapshot":"awaiting_snapshot"};
   });
   const arms=Array.from(new Set(rows.map(r=>r.arm).filter((a):a is string=>!!a))).sort().map(arm=>{
@@ -146,7 +154,7 @@ export function summarizeWriterCohort(posts:TrackedExperimentPost[],accountId:st
     const measured=status==="measured";
     return {post_id:p.id,source_draft_id:p.source_draft_id??null,created_at:p.created_at,capture_state,
       captured_at:s?.captured_at??null,age_hours:measured?(Date.parse(s!.captured_at!)-Date.parse(p.created_at))/3_600_000:null,
-      impressions:measured?s!.metrics.impressions:null,reactions:measured?observedReactions(s!.metrics):null,status};
+      impressions:measured?s!.metrics.impressions:null,reactions:measured?observedSnapshotReactions(s):null,status};
   });
   const measured=rows.filter(r=>r.status==="measured").map(r=>({post_id:r.post_id,arm:"variant" as const,created_at:r.created_at,captured_at:r.captured_at,age_hours:r.age_hours!,impressions:r.impressions!,reactions:r.reactions}));
   return {kind:"ordinary_writer_cohort" as const,published:rows.length,unmeasured:rows.length-measured.length,rows,captureCounts:captureCounts72(rows),...armSummary(measured,threshold),

@@ -1,5 +1,6 @@
 import { hasUsablePerformanceSnapshot } from "./performance-snapshots";
 import type { PostDoc } from "./types";
+import { observedSnapshotReactions } from "./tactical-study";
 
 // Advisory only. Reuse the Relay's existing duplicate-check sample. No new
 // reads, stored raw responses, draft text changes or dependencies on analysis.
@@ -28,11 +29,7 @@ export function buildWriterFeedback(
     const m = snap.metrics;
     // Older metrics may have zero placeholders. Only use explicitly complete
     // counters. Replies can include the author. This is not buyer intent.
-    const counts = [m.likes, m.replies, m.reposts_or_rethreads, m.quotes];
-    const reactions = Array.isArray(m.reaction_counters_missing) &&
-        m.reaction_counters_missing.length === 0 &&
-        counts.every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
-      ? m.likes + m.replies + m.reposts_or_rethreads + m.quotes! : null;
+    const reactions = observedSnapshotReactions(snap);
     const hook = Array.from(post.text.replace(/\s+/g, " ").trim()).slice(0, 48).join("");
     return [{ views: m.impressions, reactions, hook }];
   });

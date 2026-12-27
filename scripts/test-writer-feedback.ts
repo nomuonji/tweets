@@ -8,7 +8,7 @@ const post = (id:string, views:number, likes=0): Partial<PostDoc> => ({
   platform:"threads", text:"Test "+id, media_type:"text", has_url:false,
   created_at:"2026-12-22T12:00:00Z",
   performance_snapshots:{"72h":{age_hours:72,captured_at:"2026-12-25T12:00:00Z",
-    exposure_metric:"views", metrics:{impressions:views, likes, replies:0,
+    exposure_metric:"views", capture_source:"threads_insights", metrics:{impressions:views, likes, replies:0,
       reposts_or_rethreads:0, quotes:0, reaction_counters_missing:[]}}},
 });
 const report = (p:Partial<PostDoc>[]) => buildWriterFeedback(p,"a",2,asOf);
@@ -23,10 +23,15 @@ const excluded=[{...post("old",999),character_version:1},{...post("other",999),a
 assert.equal(report([...base,...excluded]),undefined);
 const unknown=post("missing",900);
 delete unknown.performance_snapshots!["72h"]!.metrics.reaction_counters_missing;
+const legacy=post("legacy",700);
+delete legacy.performance_snapshots!["72h"]!.capture_source;
 const partial=post("partial",800);
 partial.performance_snapshots!["72h"]!.metrics.reaction_counters_missing=["likes"];
 const sample=[...base,...excluded,unknown,partial,post("e",80)];
 assert.equal(report(sample)?.withReaction,undefined);
+const legacyReport=report([...base,post("e",80),legacy])!;
+assert.equal(legacyReport.measured,6);
+assert.equal(legacyReport.knownReactionsWithViews,4);
 const feedback=report([...sample,post("f",50,2)])!;
 assert.equal(feedback.eligible,10);
 assert.equal(feedback.measured,8);
