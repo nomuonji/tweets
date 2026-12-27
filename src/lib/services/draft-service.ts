@@ -1,4 +1,4 @@
-import { findOwnedContentUrl } from "@/lib/owned-content-attribution";
+import { assertOwnedCampaign } from "@/lib/owned-content-attribution";
 import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { DateTime } from "luxon";
 import { adminDb } from "@/lib/firebase/admin";
@@ -282,9 +282,9 @@ async function createDrafts(
       if (hasExperimentSourceLeak(accountId,fullText)) throw new Error("Native experiment copy contains research-source metadata; regenerate with eligible material, not stripped attribution.");
       const ownedContent = input.ownedContent ? ownedContentById.get(input.ownedContent.itemId.trim()) : undefined;
       if (input.ownedContent && !ownedContent) throw new Error("Owned content metadata could not be resolved.");
-      const linkedOwnedUrl = ownedContent ? findOwnedContentUrl(fullText, ownedContent.canonicalUrl) : null;
-      if (ownedContent && !linkedOwnedUrl) {
-        throw new Error("Owned-content draft must contain the exact registered destination (optional UTM parameters allowed).");
+      if (ownedContent) {
+        assertOwnedCampaign(fullText, ownedContent.canonicalUrl, account.platform as "x"|"threads", accountId,
+          input.provenance?.buzzRunId, input.provenance?.candidateId);
       }
       const lengthError = validateFinalCopyLength(account, fullText);
       if (lengthError) throw new Error(lengthError);
