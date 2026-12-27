@@ -576,6 +576,8 @@ export interface ExternalPostObservationDoc {
 }
 
 export interface DraftDoc {
+  /** Advisory history for the next Writer. Never sent as post text. */
+  writerFeedback?: ReturnType<typeof import("./writer-feedback").buildWriterFeedback>;
   id: string;
   target_platform: Platform;
   target_account_id?: string;

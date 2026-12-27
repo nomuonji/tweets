@@ -8,7 +8,8 @@ import { normalizeThreadsTopicTag } from "@/lib/threads-topic-tag";
 import type { DraftDoc, DraftProvenance } from "@/lib/types";
 import type { BuzzHarnessAuthorization } from "@/lib/services/buzz-harness-service";
 import { validateFinalCopyLength, approvedInventoryLimit, buzzDraftTextHash, buzzFinalCopy, buzzPacketHash, buzzSourceReceipt } from "@/lib/buzz-harness";
-import { isPublishingEnabled } from "@/lib/account-gates";
+import { buildWriterFeedback } from "@/lib/writer-feedback";
+import { isPerformanceLearningEnabled, isPublishingEnabled } from "@/lib/account-gates";
 import type { ExternalPostDoc } from "@/lib/types";
 
 // Ordinary lightweight Writer buffer. Keep per-packet and run limits separate.
@@ -233,8 +234,9 @@ async function createDrafts(
       adminDb.collection("posts").where("account_id", "==", accountId)
         .where("created_at", ">=", "1970-01-01T00:00:00Z").orderBy("created_at", "desc").limit(100),
     );
-    const latestPostTexts = latestPosts.docs
-      .map((doc) => String(doc.data().text ?? ""))
+    const recent = latestPosts.docs.map(doc => doc.data());
+    const latestPostTexts = recent
+      .map(post => String(post.text ?? ""))
       .filter(Boolean);
     if (!lightweightPacketId) for (const input of inputs) {
       const normalizedInput = buzzFinalCopy(input.text, input.hashtags ?? []);
@@ -246,6 +248,8 @@ async function createDrafts(
     }
 
     const now = DateTime.utc().toISO()!;
+    const feedback = lightweightPacketId && isPerformanceLearningEnabled(account)
+      ? buildWriterFeedback(recent, accountId, version, now) : undefined;
     const drafts: DraftDoc[] = [];
     const selectedInputs = lightweightPacketId ? inputs.filter((input, index) => {
       const text = input.text.trim();
@@ -295,6 +299,8 @@ async function createDrafts(
       if (similar && !input.overwriteSimilar && !lightweightPacketId) throw new Error("A too-similar draft already exists; set overwriteSimilar only after reviewing it.");
       const ref = adminDb.collection("drafts").doc();
       const draft: DraftDoc = { id: ref.id, target_platform: account.platform as "x" | "threads", target_account_id: accountId, base_post_id: null, text, hashtags, status: "scheduled", schedule_time: null, published_at: null, created_by: input.createdBy ?? "agent", created_at: now, updated_at: now, similarity_warning: Boolean(similar) || similarPublished, character_version: version, generatedBy: input.generatedBy ?? "agent", ...(topicTag ? { topic_tag: topicTag } : {}), ...(input.affiliate ? { affiliate_product_id: input.affiliate.productId.trim().toUpperCase(), ...(input.affiliate.creativeAssetId?.trim() ? { affiliate_creative_id: input.affiliate.creativeAssetId.trim() } : {}) } : {}), ...(ownedContent ? { owned_content_item_id: ownedContent.itemId, owned_content_source_id: ownedContent.sourceId, owned_content_url: ownedContent.canonicalUrl, owned_content_source_type: ownedContent.sourceType } : {}), pattern: extractPattern(text), ...(input.provenance ? { provenance: input.provenance } : {}) };
+      // Private draft metadata only. Never include this in text or attribution.
+      if (feedback) draft.writerFeedback = feedback;
       transaction.set(ref, draft); existing.push(draft); drafts.push(draft);
     }
     completeSave(drafts, now);
