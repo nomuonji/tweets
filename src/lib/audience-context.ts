@@ -31,7 +31,7 @@ const routes: Record<string, Route> = {
     "boundary": "自動投稿停止中。再開権限なし"
   },
   "threads_uwaki_neko_xx": {
-    "writerAngle": "許した翌日に聞けなくなる一言",
+    "writerAngle": "二人で契約を更新する前に知りたかったこと",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -42,13 +42,13 @@ const routes: Record<string, Route> = {
       },
       {
         "id": "romance-observer-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "contrast"
       }
     ],
-    "reach": "謝罪と安心が戻る時点のずれ",
-    "returnReason": "話せる範囲と距離を置く選択の整理",
+    "reach": "同じ出来事を知った時点の差",
+    "returnReason": "伝えた時点で残っていた選択肢",
     "purchaseCondition": "相談を自ら希望し料金と守秘の条件を比較する時だけ",
     "boundary": "相談への不安誘導禁止。note限定案件をSNSに転用しない"
   },
@@ -75,24 +75,24 @@ const routes: Record<string, Route> = {
     "boundary": "私的経験の捏造禁止。フォローと購入を分ける"
   },
   "threads_chinsukedt": {
-    "writerAngle": "断る自由と代案を出す手間は誰に残るか",
+    "writerAngle": "趣味を休んで合わせたのに暇だと思われる",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
         "id": "dating-fatigue-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
       },
       {
         "id": "marriage-search-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "contrast"
       }
     ],
-    "reach": "段取りの偏りに名前がつく",
-    "returnReason": "誘う側と断る側の両方が見える会話",
+    "reach": "無理を隠して続ける疲れ",
+    "returnReason": "休みたい時と断りたい時の違い",
     "purchaseCondition": "利用中の不便を具体的に解消する比較資料",
     "boundary": "負担を描く。性別への攻撃にしない"
   },
@@ -118,78 +118,78 @@ const routes: Record<string, Route> = {
     "boundary": "自動投稿停止中。再開権限なし"
   },
   "threads_otonano_reset": {
-    "writerAngle": "同じ金額でも基準日をずらすとどう読めるか",
+    "writerAngle": "合計と内訳を足してしまう前に含む語を拾う",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
         "id": "qualification-investment-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
       },
       {
         "id": "english-restart-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "contrast"
       }
     ],
     "reach": "知識不足と英文の読み違いを分ける",
-    "returnReason": "実際につまずく条件や時点の読み方",
+    "returnReason": "数字を選ぶ手掛かりの違い",
     "purchaseCondition": "既存教材で埋まらない弱点と見本が一致する場合の補助教材",
     "boundary": "教材botと分離。既刊本文を転載しない"
   },
   "threads_plansetting": {
-    "writerAngle": "昇給分を帰宅時刻で見直す",
+    "writerAngle": "新人指導を任された人の担当件数を誰が減らせるか",
     "characterVersion": 4,
     "consumerModelRefs": [
       {
         "id": "work-life-choice-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.4",
+        "revision": 4,
         "role": "primary"
       }
     ],
-    "reach": "給与明細に出ない時間コスト",
-    "returnReason": "条件を一つ変えると選択が逆転する事例",
+    "reach": "仕事の裁量を誰が持つか",
+    "returnReason": "同じ制度でも選べる人が変わる例",
     "purchaseCondition": "具体的な条件で転職先を比較する段階の情報",
     "boundary": "生活上の比較。転職意思やSNS掲載可を推定しない"
   },
   "threads_date_blueprints": {
-    "writerAngle": "自分も同じ条件で選ばれる側に回す",
+    "writerAngle": "自分が長所として書いた条件を相手の欄で読むと",
     "characterVersion": 5,
     "consumerModelRefs": [
       {
         "id": "marriage-search-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
       },
       {
         "id": "dating-fatigue-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "contrast"
       }
     ],
-    "reach": "建前と実際の選択のずれ",
-    "returnReason": "初回の前後で変わる判断の具体例",
+    "reach": "希望条件と再会の判断のずれ",
+    "returnReason": "選ぶ側と選ばれる側の入れ替わり",
     "purchaseCondition": "利用中の制約があり条件比較を求める当事者だけ",
     "boundary": "傍観者への登録誘導を避ける"
   },
   "threads_silentstep2026": {
-    "writerAngle": "修飾先を一つ変えて二通りに読む",
+    "writerAngle": "文末の一語で比較の相手が変わる",
     "characterVersion": 5,
     "consumerModelRefs": [
       {
         "id": "english-restart-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
       }
     ],
-    "reach": "誤読した一点が分かる",
-    "returnReason": "次の文でも使える読み直し方",
+    "reach": "読み直すきっかけの一語",
+    "returnReason": "一文だけで予測を修正できる例",
     "purchaseCondition": "同じ構文で繰り返しつまずき自力練習を望む場合の演習素材",
     "boundary": "教材botと分離。既刊本文を転載しない"
   },
@@ -216,13 +216,13 @@ const routes: Record<string, Route> = {
     "boundary": "英語主体。国籍や性別から相手の意図を決めない"
   },
   "threads_jellyfish.1619959": {
-    "writerAngle": "全員が気を利かせて一人だけ困る場面",
+    "writerAngle": "口コミを吟味しすぎて何を買うか忘れる小話",
     "characterVersion": 10,
     "consumerModelRefs": [
       {
         "id": "daishu-consumer",
-        "version": "1.7",
-        "revision": 8,
+        "version": "1.8",
+        "revision": 9,
         "role": "primary"
       }
     ],
@@ -232,24 +232,24 @@ const routes: Record<string, Route> = {
     "boundary": "題材と文体を優先。販促・フォロー獲得を目標にしない"
   },
   "threads_velvetrain8": {
-    "writerAngle": "長い条件節を外して誰が誰に通知するかを見る",
+    "writerAngle": "例外の一語を落とすと通知先が変わる",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
         "id": "workplace-reading-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "primary"
       },
       {
         "id": "english-restart-consumer",
-        "version": "0.1",
-        "revision": 1,
+        "version": "0.2",
+        "revision": 2,
         "role": "contrast"
       }
     ],
-    "reach": "主体と条件の切れ目",
-    "returnReason": "確認先を明確にできる読み方",
+    "reach": "訳が自然でも残る確認箇所",
+    "returnReason": "誰が何をいつまでに行うか",
     "purchaseCondition": "反復作業の負荷があり短い練習を必要とする人向け教材",
     "boundary": "教材botと分離。法律助言・既刊本文転載禁止"
   }
