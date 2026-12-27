@@ -6,18 +6,22 @@ assert.equal(repair.consumerModelRefs[0]?.id, "relationship-repair-consumer");
 assert.equal(repair.authorizesPromotion, false);
 assert.equal(audienceContext("threads_uwaki_neko_xx", 3).status, "version_mismatch");
 assert.equal(audienceContext("__proto__", 1).consumerModelRefs.length, 0);
-assert.equal(audienceContext("threads_elk.2086006", 3).consumerModelRefs[0]?.id, "japan-context-consumer");
+assert.equal(audienceContext("threads_elk.2086006", 4).consumerModelRefs[0]?.id, "japan-context-consumer");
+assert.equal(audienceContext("threads_elk.2086006", 3).status, "version_mismatch");
+assert.equal(audienceContext("threads_minami__renai", 7).status, "version_mismatch");
+assert.equal(writerHint("threads_elk.2086006", 3), null);
+assert.equal(writerHint("threads_minami__renai", 7), null);
 assert.equal(audienceContext("threads_jellyfish.1619959", 10).purchaseCondition, "対象外");
 
 const activeVersions: Record<string,number> = {
   "threads_uwaki_neko_xx": 2,
-  "threads_minami__renai": 7,
+  "threads_minami__renai": 8,
   "threads_chinsukedt": 2,
   "threads_otonano_reset": 2,
   "threads_plansetting": 4,
   "threads_date_blueprints": 5,
   "threads_silentstep2026": 5,
-  "threads_elk.2086006": 3,
+  "threads_elk.2086006": 4,
   "threads_jellyfish.1619959": 10,
   "threads_velvetrain8": 2
 };
@@ -34,6 +38,8 @@ assert.equal(writerHint("__proto__", 1), null);
 assert.doesNotMatch(writerHint("threads_plansetting", 4)!, /帰宅時刻|退勤時刻/);
 assert.match(writerHint("threads_plansetting", 4)!, /裁量/);
 const reviewed: Record<string, [string,string,number]> = {
+  "threads_minami__renai": ["romance-observer-consumer", "0.2", 2],
+  "threads_elk.2086006": ["japan-context-consumer", "0.2", 2],
   "threads_plansetting": [
     "work-life-choice-consumer",
     "0.4",
