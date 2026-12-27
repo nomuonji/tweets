@@ -31,4 +31,54 @@ for (const [id, version] of Object.entries(activeVersions)) {
 assert.equal(writerHint("unknown", 1), null);
 assert.equal(writerHint("x_dekio_g", 1), null);
 assert.equal(writerHint("__proto__", 1), null);
-assert.match(writerHint("threads_plansetting", 4)!, /帰宅時刻/);
+assert.doesNotMatch(writerHint("threads_plansetting", 4)!, /帰宅時刻|退勤時刻/);
+assert.match(writerHint("threads_plansetting", 4)!, /裁量/);
+const reviewed: Record<string, [string,string,number]> = {
+  "threads_plansetting": [
+    "work-life-choice-consumer",
+    "0.4",
+    4
+  ],
+  "threads_date_blueprints": [
+    "marriage-search-consumer",
+    "0.2",
+    2
+  ],
+  "threads_chinsukedt": [
+    "dating-fatigue-consumer",
+    "0.2",
+    2
+  ],
+  "threads_silentstep2026": [
+    "english-restart-consumer",
+    "0.2",
+    2
+  ],
+  "threads_velvetrain8": [
+    "workplace-reading-consumer",
+    "0.2",
+    2
+  ],
+  "threads_otonano_reset": [
+    "qualification-investment-consumer",
+    "0.2",
+    2
+  ],
+  "threads_uwaki_neko_xx": [
+    "relationship-repair-consumer",
+    "0.1",
+    1
+  ],
+  "threads_jellyfish.1619959": [
+    "daishu-consumer",
+    "1.8",
+    9
+  ]
+};
+for (const [id, expected] of Object.entries(reviewed)) {
+  const ctx = audienceContext(id, activeVersions[id]);
+  const ref = ctx.consumerModelRefs.find(r => r.role === "primary");
+  assert.deepEqual([ref?.id, ref?.version, ref?.revision], expected, id);
+  assert.equal(ctx.authorizesPromotion, false);
+  assert.equal(ctx.advisoryOnly, true);
+}
