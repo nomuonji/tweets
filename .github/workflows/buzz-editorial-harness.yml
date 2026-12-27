@@ -3,6 +3,8 @@ name: Buzz Editorial Harness
 on:
   pull_request:
     paths:
+      - "src/lib/audience-context.ts"
+      - "scripts/test-audience-context.ts"
       - "src/lib/buzz-harness.ts"
       - "src/lib/buzz-replenishment-evidence.ts"
       - "scripts/prepare-buzz-work.ts"
@@ -45,6 +47,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "src/lib/audience-context.ts"
+      - "scripts/test-audience-context.ts"
       - "src/lib/buzz-harness.ts"
       - "src/lib/buzz-replenishment-evidence.ts"
       - "scripts/prepare-buzz-work.ts"
@@ -86,6 +90,8 @@ jobs:
       - run: npm ci
       - name: Test independent Blind Discovery planner
         run: npm run test:blind-discovery
+      - name: Verify current account audience model bindings
+        run: npx tsx scripts/test-audience-context.ts
       - name: Run meaningful harness gate tests
         run: npm run test:buzz-harness
       - name: Verify bounded research source selection and immutable receipts
