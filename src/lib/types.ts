@@ -445,6 +445,8 @@ export interface PostPerformanceSnapshot {
   captured_at: string;
   age_hours: number;
   exposure_metric: "views" | "impressions";
+  /** Set only when a direct Threads post Insights response was captured. */
+  capture_source?: "threads_insights";
   metrics: PostMetrics;
 }
 

@@ -1,7 +1,7 @@
 import { adminDb } from "@/lib/firebase/admin";
 import { isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { fetchThreadsPostInsights } from "@/lib/platforms/threads";
-import { buildPerformanceSnapshotUpdate, hasUsablePerformanceSnapshot, selectPerformanceSnapshotWrites, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, hasUsablePerformanceSnapshot, hasCapturedThreadsInsights, selectPerformanceSnapshotWrites, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds } from "@/lib/performance-snapshots";
 import { getAccounts } from "@/lib/services/firestore.server";
 import type { AccountDoc, PostDoc, PostPerformanceSnapshot } from "@/lib/types";
 import type { PerformanceWindow } from "@/lib/performance-snapshots";
@@ -127,9 +127,9 @@ async function main() {
     if (post.platform !== "threads" || !eligibleAccounts.has(post.account_id)) {
       return false;
     }
-    // Preserve valid checkpoints, including zero Views. An invalid or
-    // missing exposure can be replaced only inside the original age window.
-    return !hasUsablePerformanceSnapshot(post.created_at, post.performance_snapshots?.[window], window);
+    // A list/legacy checkpoint must not block the direct Insights capture.
+    // Keep the first valid direct observation, including zero Views.
+    return !hasCapturedThreadsInsights(post.created_at, post.performance_snapshots?.[window], window);
   });
 
   const counts = {
@@ -168,6 +168,7 @@ async function main() {
           metrics,
           "views",
           new Date(),
+          "threads_insights",
         )[window];
 
         // Timestamp the actual response, not the beginning of the job.

@@ -61,8 +61,20 @@ export function hasUsablePerformanceSnapshot(
     snapshot.metrics.impressions >= 0;
 }
 
-/** Keep the first usable checkpoint. Never merge fields from an invalid
- * historical snapshot into a replacement observation. */
+/** List sync can record Views but does not establish complete reaction coverage.
+ * Only the direct post Insights endpoint establishes the source for reactions. */
+export function hasCapturedThreadsInsights(
+  createdAt: string,
+  snapshot: PostPerformanceSnapshot | undefined,
+  window: PerformanceWindow,
+): snapshot is PostPerformanceSnapshot {
+  return hasUsablePerformanceSnapshot(createdAt, snapshot, window) &&
+    snapshot.exposure_metric === "views" && snapshot.capture_source === "threads_insights";
+}
+
+/** Keep the first usable checkpoint, except that a direct Threads Insights
+ * response replaces an unverified list/legacy checkpoint in the same window.
+ * Never merge fields across observations. */
 export function selectPerformanceSnapshotWrites(
   createdAt: string,
   existing: PerformanceSnapshotUpdate | undefined,
@@ -72,7 +84,9 @@ export function selectPerformanceSnapshotWrites(
   for (const window of ["24h","72h"] as const) {
     const candidate = incoming?.[window];
     if (hasUsablePerformanceSnapshot(createdAt,candidate,window) &&
-        !hasUsablePerformanceSnapshot(createdAt,existing?.[window],window)) {
+        (!hasUsablePerformanceSnapshot(createdAt,existing?.[window],window) ||
+         (hasCapturedThreadsInsights(createdAt,candidate,window) &&
+          !hasCapturedThreadsInsights(createdAt,existing?.[window],window)))) {
       fields["performance_snapshots."+window] = candidate;
     }
   }
@@ -84,6 +98,7 @@ export function buildPerformanceSnapshotUpdate(
   metrics: PostMetrics,
   exposureMetric: "views" | "impressions",
   now: Date = new Date(),
+  captureSource?: "threads_insights",
 ): PerformanceSnapshotUpdate {
   const createdAtMs = Date.parse(createdAt);
   const nowMs = now.getTime();
@@ -99,6 +114,8 @@ export function buildPerformanceSnapshotUpdate(
       captured_at: now.toISOString(),
       age_hours: Number(ageHours.toFixed(2)),
       exposure_metric: exposureMetric,
+      ...(exposureMetric === "views" && captureSource === "threads_insights"
+        ? { capture_source: captureSource } : {}),
       metrics: {
         impressions: metrics.impressions ?? null,
         ...(metrics.reaction_counters_missing !== undefined ? {reaction_counters_missing: metrics.reaction_counters_missing} : {}),

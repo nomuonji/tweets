@@ -29,7 +29,10 @@ assert.equal(summarizeTacticalObservations(rows.filter(r=>r.impressions===0)).ov
 assert.equal(summarizeTacticalObservations([]).overall.control.median,null);
 // Zero exposure is not zero reaction, and missing counters cannot be
 // counted as successful or unsuccessful content.
-const observed=p.map(x=>({...x,performance_snapshots:{"72h":{...x.performance_snapshots!["72h"]!,metrics:{...x.performance_snapshots!["72h"]!.metrics,...(x.id==="a"||x.id==="b"?{likes:0,replies:0,reposts_or_rethreads:0,quotes:0,reaction_counters_missing:[]}:x.id==="c"?{likes:2,replies:1,reposts_or_rethreads:0,quotes:1,reaction_counters_missing:[]}:{})}}}}));
+const observed=p.map(x=>({...x,performance_snapshots:{"72h":{...x.performance_snapshots!["72h"]!,capture_source:"threads_insights" as const,metrics:{...x.performance_snapshots!["72h"]!.metrics,...(x.id==="a"||x.id==="b"?{likes:0,replies:0,reposts_or_rethreads:0,quotes:0,reaction_counters_missing:[]}:x.id==="c"?{likes:2,replies:1,reposts_or_rethreads:0,quotes:1,reaction_counters_missing:[]}:{})}}}}));
+// A legacy list snapshot can falsely claim complete coverage with placeholder zeros.
+const legacy={...observed[0],performance_snapshots:{"72h":{...observed[0].performance_snapshots["72h"],capture_source:undefined}}};
+assert.equal(bindTacticalObservations([legacy],"a",2,[{post_id:"a",arm:"control"}])[0].reactions,null);
 const tracked=bindTacticalObservations(observed,"a",2,labels);
 assert.deepEqual(tracked.map(x=>x.reactions),[0,0,4,null]);
 const reactions=summarizeTacticalObservations(tracked,100,5).overall;
