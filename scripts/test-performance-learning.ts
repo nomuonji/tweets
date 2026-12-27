@@ -5,7 +5,7 @@ import "./test-owned-content-clicks";
 import assert from "node:assert/strict";
 import { isDiscoveryEnabled, isPerformanceLearningEnabled } from "@/lib/account-gates";
 import { engagementRate, computePatternAnalysis } from "@/lib/pattern";
-import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot, hasCapturedThreadsInsights, selectPerformanceSnapshotWrites } from "@/lib/performance-snapshots";
+import { buildPerformanceSnapshotUpdate, isPerformanceSnapshotDue, performanceSnapshotCandidateBounds, hasValidPerformanceSnapshotTime, hasUsablePerformanceSnapshot, hasCapturedThreadsInsights, metricsForPatternSnapshot, selectPerformanceSnapshotWrites } from "@/lib/performance-snapshots";
 import type { PostMetrics } from "@/lib/types";
 
 const activeWithDiscoveryOff = {
@@ -340,3 +340,34 @@ for (const window of ["24h","72h"] as const) {
   assert.equal(hasCapturedThreadsInsights(created,{...direct,captured_at:new Date(now.getTime()+6*3600000).toISOString()},window),false);
 }
 console.log("First valid fixed-age checkpoint preservation passed.");
+
+// Pattern learning must not treat legacy placeholder zeros as observed
+// reactions. Exposure still contributes to the same fixed-age cohort.
+{
+  const created = createdAtForAge(72);
+  const zero: PostMetrics = {
+    impressions: 100, likes: 0, replies: 0, reposts_or_rethreads: 0,
+    quotes: 0, reaction_counters_missing: [],
+  };
+  const list = buildPerformanceSnapshotUpdate(created, zero, "views", now)["72h"]!;
+  const direct = buildPerformanceSnapshotUpdate(created, zero, "views", now, "threads_insights")["72h"]!;
+  const legacyWithoutMetadata = { ...list, metrics: { ...zero, reaction_counters_missing: undefined } };
+  const directWithoutMetadata = { ...direct, metrics: { ...zero, reaction_counters_missing: undefined } };
+  const partial = { ...direct, metrics: { ...zero, reaction_counters_missing: ["replies" as const] } };
+  const inputs = [list, legacyWithoutMetadata, directWithoutMetadata, direct, partial];
+  const posts = inputs.map((snapshot, index) => ({
+    text: "観察 " + index,
+    metrics: metricsForPatternSnapshot(created, snapshot, "72h", "threads"),
+  }));
+  const analysis = computePatternAnalysis(posts, "test", "72h", "views");
+  assert.equal(analysis.analyzedPosts, 5);
+  assert.equal(analysis.accountMedianImpressions, 100);
+  assert.equal(analysis.accountMedianEngagementRate, 0);
+  assert.equal(analysis.patterns[0].totalLikes, null);
+  assert.equal(analysis.patterns[0].totalReplies, null);
+  assert.equal(computePatternAnalysis(posts.slice(0, 3), "test", "72h", "views").accountMedianEngagementRate, null);
+  assert.equal(computePatternAnalysis([posts[3]], "test", "72h", "views").accountMedianEngagementRate, 0);
+  assert.equal(computePatternAnalysis([posts[4]], "test", "72h", "views").accountMedianEngagementRate, null);
+  assert.deepEqual(metricsForPatternSnapshot(created, list, "72h", "x"), list.metrics);
+}
+console.log("Fixed-age pattern reaction coverage regression passed.");

@@ -14,7 +14,7 @@ import { isDiscoveryD1AdmissionBlocked as isSharedD1AdmissionBlocked } from "@/l
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import type { PostDoc } from "@/lib/types";
-import { hasValidPerformanceSnapshotTime } from "@/lib/performance-snapshots";
+import { hasValidPerformanceSnapshotTime, metricsForPatternSnapshot } from "@/lib/performance-snapshots";
 import { computePatternAnalysis } from "@/lib/pattern";
 import {
   isDiscoveryEnabled,
@@ -141,7 +141,7 @@ async function main() {
         // total whose exposure time differs from other posts.
         return [{
           ...post,
-          metrics: snapshot.metrics,
+          metrics: metricsForPatternSnapshot(post.created_at, snapshot, measurementWindow, account.platform),
           performance_window: measurementWindow,
         }];
       });
