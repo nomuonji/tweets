@@ -8,12 +8,12 @@ export type TacticalPost = {
   performance_snapshots?:{"72h"?:{age_hours:number;captured_at?:string;metrics:{impressions:number|null;likes?:number|null;replies?:number|null;reposts_or_rethreads?:number|null;quotes?:number|null;reaction_counters_missing?:ReactionCounter[]}}};
 };
 export type TacticalObservation = {post_id:string;arm:TacticalArm;created_at:string;captured_at:string|null;age_hours:number;impressions:number;reactions?:number|null};
-// An absent required counter is unknown, not zero. Quotes are optional in the
-// platform's PostMetrics contract; omit them from the observed sum if absent.
+// Older snapshots can contain compatibility zeros without coverage metadata.
+// Only count reactions when every counter was explicitly observed.
 export function observedReactions(m: {likes?:number|null;replies?:number|null;reposts_or_rethreads?:number|null;quotes?:number|null;reaction_counters_missing?:ReactionCounter[]}):number|null {
-  if(m.reaction_counters_missing?.length)return null;
-  const values=[m.likes,m.replies,m.reposts_or_rethreads,m.quotes??0];
-  if(!values.every(v=>typeof v==="number"&&Number.isFinite(v)&&v>=0))return null;
+  if(!Array.isArray(m.reaction_counters_missing)||m.reaction_counters_missing.length)return null;
+  const values=[m.likes,m.replies,m.reposts_or_rethreads,m.quotes];
+  if(!values.every(v=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0))return null;
   return (values as number[]).reduce((a,b)=>a+b,0);
 }
 export const eligibleTacticalPosts = (posts:TacticalPost[],account:string,version:number) => posts.filter(p=>{

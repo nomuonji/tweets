@@ -260,7 +260,7 @@ async function waitForContainer(
   );
 }
 
-function getInsightValue(item: ThreadsItem, name: "views" | "impressions" | "likes" | "replies" | "reposts"): number | null {
+function getInsightValue(item: ThreadsItem, name: "views" | "impressions" | "likes" | "replies" | "reposts" | "quotes"): number | null {
   if (!item.insights?.data) {
     return null;
   }
@@ -272,7 +272,7 @@ function getInsightValue(item: ThreadsItem, name: "views" | "impressions" | "lik
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function mapMetrics(item: ThreadsItem): PostMetrics {
+export function mapThreadsItemMetrics(item: ThreadsItem): PostMetrics {
   const views = getInsightValue(item, "views");
   const impressions = getInsightValue(item, "impressions");
   const likes = getInsightValue(item, "likes");
@@ -280,14 +280,14 @@ function mapMetrics(item: ThreadsItem): PostMetrics {
   const reposts = getInsightValue(item, "reposts");
 
   const valid = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
-  const reactionValues = {likes: likes ?? valid(item.like_count), replies: replies ?? valid(item.reply_count), reposts_or_rethreads: reposts ?? valid(item.repost_count)};
+  const reactionValues = {likes: likes ?? valid(item.like_count), replies: replies ?? valid(item.reply_count), reposts_or_rethreads: reposts ?? valid(item.repost_count), quotes: getInsightValue(item, "quotes")};
   return {
     impressions: views ?? impressions ?? null,
     reaction_counters_missing: (Object.keys(reactionValues) as (keyof typeof reactionValues)[]).filter(key => reactionValues[key] === null),
     likes: reactionValues.likes ?? 0,
     replies: reactionValues.replies ?? 0,
     reposts_or_rethreads: reactionValues.reposts_or_rethreads ?? 0,
-    quotes: undefined,
+    quotes: reactionValues.quotes ?? undefined,
     link_clicks: undefined,
   };
 }
@@ -390,7 +390,7 @@ function toSyncPayload(item: ThreadsItem): SyncPostPayload | null {
           ? "image"
           : "text",
     has_url: Boolean(item.text && item.text.includes("http")),
-    metrics: mapMetrics(item),
+    metrics: mapThreadsItemMetrics(item),
     raw: item as unknown as Record<string, unknown>,
     url: item.permalink ?? undefined,
   };
