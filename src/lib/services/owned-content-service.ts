@@ -7,6 +7,7 @@ import { getAccount } from "@/lib/services/firestore.server";
 import type { AccountDoc, Platform, PostDoc } from "@/lib/types";
 import { selectOwnedContentRoutes } from "@/lib/owned-content-routing";
 import { addClickObservation, emptyClickCoverage, type OwnedContentClickCoverage } from "@/lib/owned-content-clicks";
+import { emptyOwnedCampaignCoverage, ownedCampaignStatus } from "@/lib/owned-content-attribution";
 
 export type OwnedContentSourceType = "website" | "note" | "newsletter" | "other";
 export type OwnedContentSourceStatus = "active" | "paused" | "archived";
@@ -423,6 +424,7 @@ export async function getOwnedContentDistributionWork(
     replies: number;
     reposts_or_rethreads: number;
     clickCoverage: OwnedContentClickCoverage;
+    campaignAttributionCoverage: ReturnType<typeof emptyOwnedCampaignCoverage>;
   }>();
   for (const doc of postsSnapshot?.docs ?? []) {
     const post = doc.data() as PostDoc;
@@ -435,6 +437,7 @@ export async function getOwnedContentDistributionWork(
       replies: 0,
       reposts_or_rethreads: 0,
       clickCoverage: emptyClickCoverage(),
+      campaignAttributionCoverage: emptyOwnedCampaignCoverage(),
     };
     current.postCount += 1;
     current.impressions += Number(post.metrics?.impressions ?? 0);
@@ -442,6 +445,11 @@ export async function getOwnedContentDistributionWork(
     current.replies += Number(post.metrics?.replies ?? 0);
     current.reposts_or_rethreads += Number(post.metrics?.reposts_or_rethreads ?? 0);
     current.clickCoverage = addClickObservation(current.clickCoverage, post.metrics?.link_clicks);
+    const campaignStatus = ownedCampaignStatus(
+      post.text, post.owned_content_url ?? "", post.platform, accountId,
+      post.draft_provenance?.buzzRunId, post.draft_provenance?.candidateId,
+    );
+    current.campaignAttributionCoverage[campaignStatus] += 1;
     performanceByItem.set(itemId, current);
   }
 
@@ -466,6 +474,7 @@ export async function getOwnedContentDistributionWork(
           const { clickCoverage, ...performance } = performanceByItem.get(item.id) ?? {
             postCount: 0, impressions: 0, likes: 0, replies: 0, reposts_or_rethreads: 0,
             clickCoverage: emptyClickCoverage(),
+            campaignAttributionCoverage: emptyOwnedCampaignCoverage(),
           };
           return { ...performance, link_clicks: clickCoverage.link_clicks, clickCoverage };
         })(),
@@ -496,6 +505,7 @@ export async function getOwnedContentDistributionWork(
       canonicalUrl: "Keep the registered destination unchanged; no URL rewriting after approval.",
       campaign: { utm_source: account.platform, utm_medium: "social", utm_campaign: "owned_" + accountId, utm_content: "<unique reviewed runId.candidateId>" },
       requirement: "Before editorial approval, append UTM values to the exact destination, preserve existing query and fragment, and keep the unique token in research receipts. GA4 receipt is a separate measurement, not a platform link click.",
+      coverageMeaning: "Campaign coverage verifies the published URL and reviewed identity only. It does not establish GA4 visits or purchases.",
     },
     sourceAbstraction: {
       supportedSourceTypes: ["website", "note", "newsletter", "other"] as OwnedContentSourceType[],
