@@ -127,7 +127,9 @@ export async function publisherEndpoint(req,db,role){
     }
     if(role!=="scheduler")return response({error:"forbidden"},403);
     if(p==="/v1/publisher/state"&&req.method==="GET"){
-      const c=await mode(db);const source=await first(db,"SELECT generation,(SELECT count(*) FROM publisher_source_mutations WHERE closed_at_ms IS NULL) AS open_mutations FROM publisher_source_clock");
+      const c=await mode(db);
+      if(url.search==="?view=control")return response({control:c});
+      const source=await first(db,"SELECT generation,(SELECT count(*) FROM publisher_source_mutations WHERE closed_at_ms IS NULL) AS open_mutations FROM publisher_source_clock");
       return response({control:c,source});
     }
     if(p==="/v1/publisher/snapshot"&&req.method==="POST")return await snapshot(db,await body(req));
