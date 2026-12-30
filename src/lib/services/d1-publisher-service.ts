@@ -6,7 +6,7 @@ import { hasExperimentSourceLeak } from "@/lib/experiment-copy-boundary";
 import { publishThreadsPost,reconcileThreadsPost,classifyThreadsApiError } from "@/lib/platforms/threads";
 import type { PublishResult } from "@/lib/platforms/types";
 import { findDueSlots,selectSlot,SCHEDULE_TIMEZONE } from "./schedule-slots";
-import { d1Request,type PublisherControl,type PublisherState } from "./d1-runtime-client";
+import { d1Request,type PublisherControl } from "./d1-runtime-client";
 import { openCredential } from "./d1-credential-box";
 import { refreshD1PublisherCredentials } from "./d1-token-refresh";
 type RuntimeAccount={id:string;account:AccountDoc;credential_box:string;character_version:number;last_slot_ms:number|null;enabled:number;dirty:number};
@@ -100,7 +100,7 @@ export async function executeD1Schedules():Promise<Summary>{
  * source staging, receipt mirror or alternate sender is reachable from here. */
 export async function runD1PublisherCycle(args:readonly string[]=[]):Promise<number>{
   if(args.includes("--shadow")||args.includes("--activate"))throw Error("Publisher handover retired; historical reconciliation is separate.");
-  const state=await d1Request<PublisherState>("state");
+  const state=await d1Request<{control:PublisherControl}>("state?view=control");
   if(state.control.mode!=="active"||state.control.source_fence_verified!==1)throw Error("D1 publisher authority is not active");
   const result=await executeD1Schedules();
   console.log(JSON.stringify({mode:"d1",...result}));
