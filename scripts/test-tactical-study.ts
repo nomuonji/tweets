@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import {D1Store} from "../src/lib/d1/firestore-compat";
+import {createTacticalStudyListReaders} from "../src/lib/services/tactical-study-service";
 import {observedReactions,bindTacticalObservations,summarizeTacticalObservations,summarizeTrackedExperiment,summarizeWriterCohort,lightweightTrackingStart,type TacticalPost,type TacticalLabel} from "../src/lib/tactical-study";
 const post=(id:string,v:number|null,imp:number|null,age:number,day:number,account="a"):TacticalPost=>({id,account_id:account,character_version:v??undefined,text:id,created_at:"2026-12-"+String(day).padStart(2,"0")+"T00:00:00Z",performance_snapshots:{"72h":{age_hours:age,captured_at:new Date(Date.UTC(2026,11,day)+age*3_600_000).toISOString(),metrics:{impressions:imp}}}});
 const p=[post("a",2,0,72,1),post("b",2,100,77.9,2),post("c",2,120,73,3),post("d",2,50,73,4),post("old",1,900,73,5),post("missing",null,99,73,5),post("late",2,900,78,5),post("null",2,null,73,5),post("foreign",2,900,73,5,"b")];
@@ -143,3 +145,70 @@ assert.equal(observedReactions(zeros),null);
 assert.equal(observedReactions({...zeros,reaction_counters_missing:["quotes"]}),null);
 assert.equal(observedReactions({...zeros,quotes:null,reaction_counters_missing:[]}),null);
 assert.equal(observedReactions({...zeros,reaction_counters_missing:[]}),0);
+
+/** Exact D1 adapter operation fixture. No real transport or DB is used. */
+async function verifyRenderedStudyReads(){
+  const collectionPath="strategy_preparation";
+  const requests:Array<{op:string;body:any}>=[];
+  let liveRevision=7, exists=true, failChild=false;
+  const timestamp="2026-12-29T00:00:00.000Z";
+  const docRow=(id:string,data:Record<string,unknown>)=>({id,payload_json:JSON.stringify(data),revision:"fixture-r1",created_at:timestamp,updated_at:timestamp});
+  const store=new D1Store(async <T>(op:string,body?:unknown):Promise<T>=>{
+    const spec=body as any;
+    requests.push({op,body:spec});
+    if(op==="get"){
+      assert.equal(spec.collectionPath,collectionPath);
+      assert.equal(spec.id,"strategy-a");
+      return {generation:1,row:exists?docRow("strategy-a",{id:"strategy-a",revision:liveRevision,account_id:"account-a"}):null} as unknown as T;
+    }
+    assert.equal(op,"query");
+    assert.equal(spec.collectionPath,collectionPath+"/strategy-a/tactical_studies");
+    assert.deepEqual(spec.filters,[]);
+    assert.deepEqual(spec.orders,[{field:"created_at",direction:"desc"}]);
+    assert.equal(spec.limit,20);
+    assert.equal(spec.offset,0);
+    if(failChild)throw Error("fixture quota failure");
+    return {generation:2,order:["created_at","__name__"],rows:[
+      docRow("retrospective",{strategy_id:"strategy-a",strategy_revision:7,character_version:2,mode:"retrospective",observations:tracked,threshold:100,min_per_arm:5,created_at:timestamp}),
+      docRow("offline",{strategy_id:"strategy-a",strategy_revision:6,character_version:1,mode:"offline_plan",observations:[],threshold:100,min_per_arm:5,created_at:"2026-12-28T00:00:00.000Z"})
+    ]} as unknown as T;
+  });
+  const reader=createTacticalStudyListReaders(store as unknown as FirebaseFirestore.Firestore);
+  const rendered={id:"strategy-a",revision:7};
+  const before=await reader.listTacticalStudies("strategy-a",20);
+  assert.deepEqual(requests.map(r=>r.op),["get","query"]);
+  const exactQuery=requests[1].body;
+  requests.length=0;
+  const after=await reader.listTacticalStudiesForRenderedStrategy(rendered,20);
+  assert.deepEqual(requests,[{op:"query",body:exactQuery}]);
+  assert.deepEqual(after,before,"same displayed revision preserves all study results and denominators");
+  assert.deepEqual(after.items.map(s=>s.historical_revision),[false,true]);
+  assert.equal(after.items[0].result?.overall.control.median,25);
+  assert.equal(after.items[0].result?.overall.control.zeroReactions,1);
+  assert.equal(after.items[1].result,null);
+  assert.ok(after.items.every(s=>s.deployment_authorized===false&&s.causal_effect_verified===false));
+  // A concurrent parent revision does not falsely turn the displayed snapshot
+  // into a live one. The dashboard compares to its displayed revision; the
+  // standalone endpoint still reads the actual current revision.
+  liveRevision=8;
+  const fresh=await reader.listTacticalStudies("strategy-a",20);
+  assert.deepEqual(fresh.items.map(s=>s.historical_revision),[true,true]);
+  requests.length=0;
+  assert.deepEqual(await reader.listTacticalStudiesForRenderedStrategy(rendered,20),after);
+  assert.equal(requests.length,1);
+  // An absent current parent remains a hard failure for standalone MCP.
+  exists=false;
+  await assert.rejects(reader.listTacticalStudies("strategy-a",20),/Strategy not found/);
+  exists=true;
+  requests.length=0;
+  await reader.listTacticalStudiesForRenderedStrategy({id:rendered.id,revision:NaN},20);
+  assert.deepEqual(requests.map(r=>r.op),["get","query"],"invalid snapshot revision falls back to live parent read");
+  requests.length=0;
+  await assert.rejects(reader.listTacticalStudiesForRenderedStrategy({id:"../other",revision:7},20));
+  assert.equal(requests.length,0);
+  failChild=true;
+  await assert.rejects(reader.listTacticalStudiesForRenderedStrategy(rendered,20),/quota failure/);
+  assert.deepEqual(requests.map(r=>r.op),["query"],"query failure propagates without retry or extra parent read");
+  console.log("Rendered strategy fixture: 2 D1 operations -> 1, exact child query and study outcomes unchanged; standalone live checks preserved.");
+}
+verifyRenderedStudyReads().catch(error=>{console.error(error);process.exitCode=1;});
