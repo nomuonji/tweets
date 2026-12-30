@@ -280,15 +280,21 @@ export async function getUsableDraftsByAccountId(
   accountId: string,
   characterVersion: number,
   limit = 5,
+  store = adminDb,
 ): Promise<DraftDoc[]> {
   const boundedLimit = Math.max(1, limit);
   // Do not limit before filtering by character version. Old drafts can occupy
   // the first N documents for either status, which made generation work report
   // fewer usable drafts than the write transaction (which correctly scans the
   // full account queue) and caused false replenishment attempts.
-  const snapshot = await adminDb
+  // Only these two exact string states can be usable. The D1 query can
+  // discard unrelated history before transport/pagination. Do not push down
+  // character_version or limit: legacy decoded values (including version 1)
+  // still need the same local interpretation and document-ID ordering.
+  const snapshot = await store
     .collection("drafts")
     .where("target_account_id", "==", accountId)
+    .where("status", "in", ["draft", "scheduled"])
     .get();
 
   return snapshot.docs
