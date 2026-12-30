@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listTacticalStudies } from "@/lib/services/tactical-study-service";
+import { listTacticalStudiesForRenderedStrategy } from "@/lib/services/tactical-study-service";
 import { getStrategyPriorityAudit, listStrategyPreparations } from "@/lib/services/strategy-preparation-service";
 import type { StrategyStage } from "@/lib/strategy-preparation";
 
@@ -12,7 +12,9 @@ const evidenceLabels = { own_baseline: "自アカウント", market_transaction:
 
 export default async function StrategyPreparationPage({ searchParams }: { searchParams: { cursor?: string } }) {
   const [{items,nextCursor}, priority] = await Promise.all([listStrategyPreparations({ limit:30, cursor:searchParams.cursor }),getStrategyPriorityAudit()]);
-  const studiesById = new Map(await Promise.all(items.map(async item=>[item.id,(await listTacticalStudies(item.id,20)).items] as const)));
+  // The server has already read each parent in this render. Study labels below
+  // are relative to that exact displayed revision (not a live permission check).
+  const studiesById = new Map(await Promise.all(items.map(async item=>[item.id,(await listTacticalStudiesForRenderedStrategy(item,20)).items] as const)));
   const rankById = new Map(priority.rows.map(r=>[r.id,r]));
   return (
     <main className="mx-auto max-w-6xl space-y-6">
@@ -86,9 +88,9 @@ export default async function StrategyPreparationPage({ searchParams }: { search
             </details>
             <details className="border-t border-border pt-3" open>
               <summary className="cursor-pointer text-sm font-medium">戦術検証（{studiesById.get(item.id)?.length??0}件）</summary>
-              <p className="mt-2 text-xs text-muted-foreground">過去観測と試験計画を区別。全標本の分類・固定齢の実数を保存し、因果効果や公開許可は主張しない。各戦略最新20件。</p>
+              <p className="mt-2 text-xs text-muted-foreground">過去観測と試験計画を区別。全標本の分類・固定齢の実数を保存し、因果効果や公開許可は主張しない。各戦略最新20件。戦略版の比較は、この画面に表示された版を基準とします。</p>
               <div className="mt-3 space-y-3">{(studiesById.get(item.id)??[]).map(s=><div key={s.id} className="rounded-md border border-border p-3 text-sm space-y-2">
-                <p className="text-xs text-muted-foreground">{s.mode==="retrospective"?"過去データ・探索":"未公開試験計画"} · 基準 v{s.character_version} / rev.{s.strategy_revision}{s.historical_revision?"（旧戦略版）":""}</p>
+                <p className="text-xs text-muted-foreground">{s.mode==="retrospective"?"過去データ・探索":"未公開試験計画"} · 基準 v{s.character_version} / rev.{s.strategy_revision}{s.historical_revision?"（表示戦略版と異なる）":""}</p>
                 <h4 className="font-semibold">{s.title}</h4><p>{s.hypothesis}</p>
                 <dl className="grid gap-2 md:grid-cols-2"><div><dt className="font-medium">対照</dt><dd>{s.control}</dd></div><div><dt className="font-medium">変更案</dt><dd>{s.variant}</dd></div></dl>
                 {s.result&&<div className="overflow-x-auto"><table className="w-full text-left text-xs">
