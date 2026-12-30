@@ -24,13 +24,35 @@ const decorate=(r:TacticalStudyRecord,currentRevision:number)=>({...r,
   historical_revision:r.strategy_revision!==currentRevision,
   result:r.mode==="retrospective"?summarizeTacticalObservations(r.observations,r.threshold,r.min_per_arm):null,
   deployment_authorized:false as const, causal_effect_verified:false as const});
-export async function listTacticalStudies(strategyIdValue:string,limit=30){
-  const ref=parent(strategyIdValue);
-  const [strategy,snap]=await Promise.all([ref.get(),ref.collection("tactical_studies").orderBy("created_at","desc").limit(limit).get()]);
-  if(!strategy.exists)throw Error("Strategy not found");
-  const revision=(strategy.data() as StrategyRecord).revision;
-  return {items:snap.docs.map(d=>decorate({...d.data(),id:d.id} as TacticalStudyRecord,revision)),limit};
+// The normal standalone tool still verifies the parent with a fresh point read.
+// The only snapshot caller is the server-rendered preparation dashboard, which
+// already read the same registered parent from D1 for this render. Its study
+// label is relative to that displayed revision, not a fresh ownership witness.
+export function createTacticalStudyListReaders(db:Pick<FirebaseFirestore.Firestore,"collection">=adminDb){
+  const studyParent=(id:string)=>db.collection(STRATEGY_POOL_COLLECTION).doc(strategyId.parse(id));
+  const studyQuery=(ref:FirebaseFirestore.DocumentReference,limit:number)=>ref.collection("tactical_studies").orderBy("created_at","desc").limit(limit);
+  const result=(snap:FirebaseFirestore.QuerySnapshot,revision:number,limit:number)=>({
+    items:snap.docs.map(d=>decorate({...d.data(),id:d.id} as TacticalStudyRecord,revision)),limit
+  });
+  async function listTacticalStudies(strategyIdValue:string,limit=30){
+    const ref=studyParent(strategyIdValue);
+    const [strategy,snap]=await Promise.all([ref.get(),studyQuery(ref,limit).get()]);
+    if(!strategy.exists)throw Error("Strategy not found");
+    return result(snap,(strategy.data() as StrategyRecord).revision,limit);
+  }
+  /** Server-render only: pass an actual item from listStrategyPreparations in
+   * this render, not a client input or cached prior request. Standalone MCP
+   * and all mutation/authorization gates use their existing live reads. */
+  async function listTacticalStudiesForRenderedStrategy(strategy:Readonly<Pick<StrategyRecord,"id"|"revision">>,limit=30){
+    const ref=studyParent(strategy.id);
+    if(!Number.isSafeInteger(strategy.revision)||strategy.revision<0)
+      return listTacticalStudies(strategy.id,limit);
+    const snap=await studyQuery(ref,limit).get();
+    return result(snap,strategy.revision,limit);
+  }
+  return {listTacticalStudies,listTacticalStudiesForRenderedStrategy};
 }
+export const {listTacticalStudies,listTacticalStudiesForRenderedStrategy}=createTacticalStudyListReaders();
 /** Immutable records. Read canonical metrics, reject partial/foreign assignments. Never write posts, drafts, offers or accounts. */
 export async function createTacticalStudy(strategyIdValue:string,id:string,expectedStrategyRevision:number,input:unknown){
   const parsed=tacticalStudyInput.parse(input);
