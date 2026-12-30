@@ -31,7 +31,6 @@ const routes: Record<string, Route> = {
     "boundary": "自動投稿停止中。再開権限なし"
   },
   "threads_uwaki_neko_xx": {
-    "writerAngle": "二人で契約を更新する前に知りたかったこと",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -53,7 +52,6 @@ const routes: Record<string, Route> = {
     "boundary": "相談への不安誘導禁止。note限定案件をSNSに転用しない"
   },
   "threads_minami__renai": {
-    "writerAngle": "親密な時間のあと、もう少し一緒にいたいと言い出せない一言",
     "characterVersion": 8,
     "consumerModelRefs": [
       {
@@ -69,7 +67,6 @@ const routes: Record<string, Route> = {
     "boundary": "本人指定の成人の非露骨な恋愛本音を維持。架空の実体験や属性の一般化、広告目的の不安喚起をしない"
   },
   "threads_chinsukedt": {
-    "writerAngle": "趣味を休んで合わせたのに暇だと思われる",
     "characterVersion": 2,
     "consumerModelRefs": [
       {
@@ -150,7 +147,6 @@ const routes: Record<string, Route> = {
     "boundary": "生活上の比較。転職意思やSNS掲載可を推定しない"
   },
   "threads_date_blueprints": {
-    "writerAngle": "自分が長所として書いた条件を相手の欄で読むと",
     "characterVersion": 5,
     "consumerModelRefs": [
       {
