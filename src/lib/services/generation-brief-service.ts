@@ -88,27 +88,34 @@ function tipIdsOf(account: AccountDoc): string[] {
   return account.selectedTipIds ?? [];
 }
 
-async function fetchTips(account: AccountDoc): Promise<Tip[]> {
-  const byId = new Map<string, Tip>();
-  const selected = tipIdsOf(account);
-  if (selected.length > 0) {
-    const snapshot = await adminDb
-      .collection("tips")
-      .where("__name__", "in", selected.slice(0, 10))
-      .get();
-    for (const doc of snapshot.docs) {
-      byId.set(doc.id, { id: doc.id, ...doc.data() } as Tip);
-    }
-  }
-  // Tips can also be attached by account_ids (the UI path writes selectedTipIds,
-  // but older records use the array), so read both.
-  const linked = await adminDb
+export async function fetchTips(account: AccountDoc, store = adminDb): Promise<Tip[]> {
+  // A tip may be both selected and linked by the legacy account_ids path.
+  // Read the linked set once, then only fetch selected physical IDs absent
+  // from that snapshot. The existing selected-first presentation and linked
+  // values take precedence exactly as before.
+  const selected = tipIdsOf(account).slice(0, 10);
+  const linked = await store
     .collection("tips")
     .where("account_ids", "array-contains", account.id)
     .get();
-  for (const doc of linked.docs) {
-    byId.set(doc.id, { id: doc.id, ...doc.data() } as Tip);
+  const linkedIds = new Set(linked.docs.map(doc => doc.id));
+  const selectedIds = new Set(selected);
+  const selectedDocs = linked.docs.filter(doc => selectedIds.has(doc.id));
+  const missing = selected.filter(id => !linkedIds.has(id));
+  if (missing.length > 0) {
+    const snapshot = await store
+      .collection("tips")
+      .where("__name__", "in", missing)
+      .get();
+    selectedDocs.push(...snapshot.docs);
   }
+  // D1 document queries with no explicit order use SQLite BINARY physical
+  // document ID order. UTF-8 byte comparison preserves it for Unicode IDs,
+  // unlike localeCompare or UTF-16 ordering.
+  selectedDocs.sort((a, b) => Buffer.compare(Buffer.from(a.id, "utf8"), Buffer.from(b.id, "utf8")));
+  const byId = new Map<string, Tip>();
+  for (const doc of selectedDocs) byId.set(doc.id, { id: doc.id, ...doc.data() } as Tip);
+  for (const doc of linked.docs) byId.set(doc.id, { id: doc.id, ...doc.data() } as Tip);
   return Array.from(byId.values());
 }
 
