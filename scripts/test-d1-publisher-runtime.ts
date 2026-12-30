@@ -3,7 +3,52 @@ import axios from "axios";
 import { DateTime } from "luxon";
 import { sealCredential,openCredential } from "@/lib/services/d1-credential-box";
 
+async function testPublisherStateViews(){
+  const {publisherEndpoint}=await import("../workers/d1-operational-shadow/publisher.mjs");
+  const control={mode:"active",epoch:41,source_fence_verified:1};
+  const source={generation:7,open_mutations:2};
+  const modeSql="SELECT mode,epoch,source_fence_verified FROM publisher_control WHERE id=1";
+  const sourceSql="SELECT generation,(SELECT count(*) FROM publisher_source_mutations WHERE closed_at_ms IS NULL) AS open_mutations FROM publisher_source_clock";
+  const reads:string[]=[];
+  let fail=false;
+  const db={prepare(sql:string){
+    reads.push(sql);
+    return {bind(){return {async first(){
+      if(fail)throw Error("fixture unavailable");
+      if(sql===modeSql)return control;
+      if(sql===sourceSql)return source;
+      throw Error("unexpected SQL");
+    }};}};
+  }};
+  const request=(query:string,role="scheduler")=>publisherEndpoint(new Request("https://fixture.invalid/v1/publisher/state"+query),db,role);
+  for(const query of ["","?view=unknown","?view=control&x=1","?view=control&view=control","?view=%63ontrol"]){
+    reads.length=0;
+    const r=await request(query);
+    assert.equal(r.status,200);assert.deepEqual(await r.json(),{control,source});
+    assert.deepEqual(reads,[modeSql,sourceSql]);
+  }
+  for(const [mode,epoch,fence] of [["active",41,1],["shadow",42,0],["active",43,0]] as const){
+    Object.assign(control,{mode,epoch,source_fence_verified:fence});reads.length=0;
+    const r=await request("?view=control");
+    assert.equal(r.status,200);assert.deepEqual(await r.json(),{control});
+    assert.equal(r.headers.get("Cache-Control"),"no-store, private");
+    assert.deepEqual(reads,[modeSql]);
+  }
+  for(const role of ["source","refresh","validation","unknown"]){
+    reads.length=0;
+    const r=await request("?view=control",role);
+    assert.equal(r.status,403);assert.deepEqual(await r.json(),{error:"forbidden"});
+    assert.deepEqual(reads,[]);
+  }
+  fail=true;reads.length=0;
+  const unavailable=await request("?view=control");
+  assert.equal(unavailable.status,503);assert.deepEqual(await unavailable.json(),{error:"publisher_store_unavailable"});
+  assert.deepEqual(reads,[modeSql]);
+  console.log("Publisher control-only state avoids unused source scan; full state and authorization unchanged.");
+}
+
 async function main(){
+  await testPublisherStateViews();
   // Invalid Firebase JSON intentionally proves the publisher core never imports
   // the Firebase admin module. This is a fixture, not a real secret.
   process.env.FIREBASE_SERVICE_ACCOUNT="invalid-fixture-only";
@@ -26,7 +71,7 @@ async function main(){
   let failFinalize=false,dirty=false,shadow=false,unresolved=false;
   let skipAccepted=true,skipCalls=0;
   const routes:string[]=[];
-  let stateFailure=false;
+  let stateFailure=false,stateFence=1;
   try{
     globalThis.fetch=(async (input:RequestInfo|URL,init?:RequestInit)=>{
       const url=new URL(String(input));
@@ -34,7 +79,10 @@ async function main(){
       const path=url.pathname.split("/").pop();
       const body=init?.body?JSON.parse(String(init.body)):{};
       routes.push(path??"");
-      if(path==="state")return stateFailure?Response.json({error:"unavailable"},{status:503}):Response.json({control:{mode:shadow?"shadow":"active",epoch:1,source_fence_verified:1},source:{generation:0,open_mutations:0}});
+      if(path==="state"){
+        assert.equal(url.search,"?view=control");
+        return stateFailure?Response.json({error:"unavailable"},{status:503}):Response.json({control:{mode:shadow?"shadow":"active",epoch:1,source_fence_verified:stateFence}});
+      }
       if(path==="accounts")return Response.json({control:{mode:shadow?"shadow":"active",epoch:1,source_fence_verified:1},items:[{...account,dirty:dirty?1:0}]});
       if(path==="unresolved")return Response.json({items:unresolved?[{...claim,phase:"ambiguous",lease_until_ms:Date.now()-1}]:[]});
       if(path==="claim"){claims++;return Response.json({claim});}
@@ -81,7 +129,10 @@ async function main(){
     shadow=true;
     await assert.rejects(()=>runD1PublisherCycle(),/not active/);
     assert.deepEqual(routes,["state"]);
-    routes.length=0;shadow=false;stateFailure=true;
+    routes.length=0;shadow=false;stateFence=0;
+    await assert.rejects(()=>runD1PublisherCycle(),/not active/);
+    assert.deepEqual(routes,["state"]);
+    routes.length=0;stateFence=1;stateFailure=true;
     await assert.rejects(()=>runD1PublisherCycle(),/unavailable/);
     assert.deepEqual(routes,["state"]);
     routes.length=0;stateFailure=false;
