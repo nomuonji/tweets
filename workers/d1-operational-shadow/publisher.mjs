@@ -87,9 +87,9 @@ export async function publisherEndpoint(req,db,role){
       const c=await mode(db);
       if(c.mode!=="active")return response({error:"publisher_not_active"},409);
       const rows=await all(db,`SELECT a.id,a.account_json,a.enabled,a.dirty,a.character_version,a.last_slot_ms,
-        COUNT(CASE WHEN d.state='ready' AND d.character_version=a.character_version THEN 1 END) AS usable,
-        COUNT(CASE WHEN d.state IN ('claimed','publishing','ambiguous') THEN 1 END) AS locked
-        FROM publisher_accounts a LEFT JOIN publisher_drafts d ON d.account_id=a.id GROUP BY a.id ORDER BY a.id`);
+        (SELECT COUNT(*) FROM publisher_drafts d WHERE d.account_id=a.id AND d.state='ready' AND d.character_version=a.character_version) AS usable,
+        (SELECT COUNT(*) FROM publisher_drafts d WHERE d.account_id=a.id AND d.state IN ('claimed','publishing','ambiguous')) AS locked
+        FROM publisher_accounts a ORDER BY a.id`);
       return response({authority:"d1",items:rows.map(a=>{
         const d=JSON.parse(a.account_json);
         return {accountId:a.id,platform:d.platform,handle:d.handle,autoPostEnabled:a.enabled===1,discoveryEnabled:d.discoveryEnabled??(a.enabled===1),postSchedule:d.postSchedule??[],lastPostExecutedAt:a.last_slot_ms===null?null:new Date(a.last_slot_ms).toISOString(),characterVersion:a.character_version,usableDrafts:a.usable,lockedDrafts:a.locked,dirty:a.dirty===1};

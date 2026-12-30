@@ -79,4 +79,52 @@ class PublisherTest(unittest.TestCase):
         self.activate();self.claim("t")
         self.db.execute("UPDATE publisher_attempts SET lease_until_ms=1 WHERE id='t'")
         with self.assertRaises(sqlite3.IntegrityError): self.checkpoint("t")
+    def test_operational_inventory_uses_selective_queue_counts(self):
+        # Execute the actual Worker query, not a duplicate optimized query.
+        import re
+        worker=(SCHEMA.parents[3]/"workers/d1-operational-shadow/publisher.mjs").read_text()
+        query=re.search(r'const rows=await all\(db,`(SELECT a\.id,a\.account_json,a\.enabled,a\.dirty,a\.character_version,a\.last_slot_ms,[\s\S]*?ORDER BY a\.id)`\);',worker)
+        self.assertIsNotNone(query)
+        current=query.group(1)
+        old="""SELECT a.id,a.account_json,a.enabled,a.dirty,a.character_version,a.last_slot_ms,
+        COUNT(CASE WHEN d.state='ready' AND d.character_version=a.character_version THEN 1 END) AS usable,
+        COUNT(CASE WHEN d.state IN ('claimed','publishing','ambiguous') THEN 1 END) AS locked
+        FROM publisher_accounts a LEFT JOIN publisher_drafts d ON d.account_id=a.id GROUP BY a.id ORDER BY a.id"""
+        plan="\n".join(row[3] for row in self.db.execute("EXPLAIN QUERY PLAN "+current))
+        self.assertRegex(plan,r"USING COVERING INDEX idx_publisher_queue \(account_id=\? AND state=\? AND character_version=\?\)")
+        self.assertRegex(plan,r"USING COVERING INDEX idx_publisher_queue \(account_id=\? AND state=\?\)")
+        def measure(sql):
+            steps=0
+            def count_step():
+                nonlocal steps
+                steps+=1
+                return 0
+            self.db.set_progress_handler(count_step,1)
+            try: return self.db.execute(sql).fetchall(),steps
+            finally: self.db.set_progress_handler(None,0)
+        # Normal 50-account bound, then retained disabled/historical accounts.
+        # Include zero-draft accounts, terminal history, stale ready versions,
+        # and all locked states even when their version differs from current.
+        for accounts,history in [(50,500),(250,200),(250,0)]:
+            with self.subTest(accounts=accounts,history=history):
+                self.db.execute("DELETE FROM publisher_drafts")
+                self.db.execute("DELETE FROM publisher_accounts")
+                for i in range(accounts):
+                    aid=f"a{i:03d}";version=2+i%3
+                    self.db.execute("INSERT INTO publisher_accounts VALUES(?,?,?,?,?,?,?,?)",(aid,"{}",None,"r1",i%2,version,None,int(i%3==0)))
+                    if i==0: continue
+                    states=[("ready",version),("ready",version-1),("claimed",version),("publishing",version-1),("ambiguous",version-1),("published",version),("failed",version),("cancelled",version-1)]
+                    states.extend((("published","cancelled","failed")[j%3],1+j%version) for j in range(history))
+                    self.db.executemany("INSERT INTO publisher_drafts VALUES(?,?,?,?,?,?,?,?,?)",[(f"{aid}-{j}",aid,"{}","fixture","r1",v,"2026-12-10",0,state) for j,(state,v) in enumerate(states)])
+                before,old_steps=measure(old);after,new_steps=measure(current)
+                self.assertEqual(before,after)
+                self.assertEqual(after[0][-2:],(0,0))
+                self.assertTrue(all(row[-2:]==(1,3) for row in after[1:]))
+                if history: self.assertLess(new_steps,old_steps/5)
+                # VM instructions are a local SQLite measure, not D1 rows_read.
+                print(f"Operational inventory fixture: {accounts} accounts x {history} old drafts: SQLite steps {old_steps} -> {new_steps}")
+        self.db.execute("DELETE FROM publisher_drafts")
+        before,old_steps=measure(old);after,new_steps=measure(current)
+        self.assertEqual(before,after)
+        self.assertTrue(all(row[-2:]==(0,0) for row in after))
 if __name__=="__main__": unittest.main()
