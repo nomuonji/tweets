@@ -25,11 +25,19 @@ const activeVersions: Record<string,number> = {
   "threads_jellyfish.1619959": 10,
   "threads_velvetrain8": 2
 };
+const withoutFixedExamples = new Set(["threads_uwaki_neko_xx", "threads_minami__renai", "threads_chinsukedt", "threads_date_blueprints"]);
 for (const [id, version] of Object.entries(activeVersions)) {
   const hint = writerHint(id, version);
-  assert.ok(hint && hint.length <= 80, id);
-  assert.match(hint, /着眼例:/);
-  assert.doesNotMatch(hint, /対象外|consumer_model_get|購入|販促|https?:/);
+  if (withoutFixedExamples.has(id)) {
+    assert.equal(hint, null, id);
+    const context = audienceContext(id, version);
+    assert.equal(context.status, "hypothesis", id);
+    assert.equal("writerAngle" in context, false, id);
+  } else {
+    assert.ok(hint && hint.length <= 80, id);
+    assert.match(hint, /着眼例:/);
+    assert.doesNotMatch(hint, /対象外|consumer_model_get|購入|販促|https?:/);
+  }
   assert.equal(writerHint(id, version + 1), null);
 }
 assert.equal(writerHint("unknown", 1), null);
