@@ -1,4 +1,4 @@
-import sqlite3,unittest,json,time
+import sqlite3,unittest,json,time,subprocess
 from pathlib import Path
 BASE=Path(__file__).resolve().parents[1]/"db/d1/operational"
 NOW=int(time.time()*1000)
@@ -16,6 +16,21 @@ class Cutover(unittest.TestCase):
   self.seed("drafts","old",{"status":"scheduled"})
   if self._testMethodName in ("test_indexed_guard_cost_and_equivalence","test_account_date_index_cost","test_relay_recent_posts_order_and_cost","test_recent_post_ordered_query_cost"):
    self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("baseline_history",f"{i:05d}",json.dumps({"account_id":str(i%100),"created_at":f"2026-12-{i%28+1:02d}T00:00:00Z","character_version":i%3+1}),"a"*64,T,T) for i in range(14000)])
+  if self._testMethodName=="test_live_recent_posts_branch_topn":
+   self.db.executemany("INSERT INTO document_shadow VALUES(?,?,?,?,?,?)",[("posts",f"{i:05d}",json.dumps({"account_id":str(i%10),"created_at":f"2026-12-{i%28+1:02d}T{i%24:02d}:00:00Z","character_version":i%3+1}),"a"*64,T,T) for i in range(14000)])
+   for id,body in (
+    ("tie-a",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("tie-z",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("replaced-high",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("removed-high",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("overlay-wins",{"account_id":"7","created_at":"2026-12-30T23:59:59Z","character_version":2}),
+    ("null-date",{"account_id":"7","created_at":None,"character_version":2}),
+    ("numeric-date",{"account_id":"7","created_at":1234,"character_version":2}),
+    ("missing-date",{"account_id":"7","character_version":2}),
+    ("numeric-account",{"account_id":7,"created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("text-version",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":"2"}),
+    ("small-A",{"account_id":"small","created_at":"2026-12-01T00:00:00Z"})):
+    self.seed("posts",id,body)
   if self._testMethodName=="test_snapshot_date_range_cost":
    from datetime import datetime,timedelta,timezone
    start=datetime(2025,12,1,tzinfo=timezone.utc)
@@ -272,6 +287,65 @@ class Cutover(unittest.TestCase):
    self.assertLess(new_ticks,old_ticks/5,(old_ticks,new_ticks))
    print(f"Recent ordered posts version={version} SQLite VM ticks (100 ops): before={old_ticks}, after={new_ticks}")
 
+ def test_live_recent_posts_branch_topn(self):
+  self.db.executescript((BASE/"0012_account_created_query_index.sql").read_text())
+  for id,body in (
+    ("replaced-high",{"account_id":"other","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("overlay-wins",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("tie-m",{"account_id":"7","created_at":"2026-12-31T23:59:59Z","character_version":2}),
+    ("small-B",{"account_id":"small","created_at":"2026-12-01T00:00:00Z"})):
+   self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts",id,json.dumps(body),"overlay-"+id,T,T))
+  for id in ("removed-high","overlay-wins"):
+   self.db.execute("INSERT INTO data_deleted_documents VALUES(?,?,?,?)",("posts",id,"tombstone",T))
+  # Use actual production compiler. A different ordinary collection compiles
+  # the previous generic SQL; only its bound collection is replaced with posts.
+  shapes=[]
+  for account,version,minimum,limit in (
+    ("7",None,"1970-01-01T00:00:00Z",100),("7",2,"1970-01-01T00:00:00Z",100),
+    ("7",2,"2026-12-31T23:59:59Z",200),("small",None,"1970-01-01T00:00:00Z",100),
+    ("missing",None,"1970-01-01T00:00:00Z",100)):
+   filters=[{"field":"account_id","op":"==","value":account},{"field":"created_at","op":">=","value":minimum}]
+   if version is not None:filters.insert(1,{"field":"character_version","op":"==","value":version})
+   shapes.append({"collectionPath":"posts","filters":filters,"orders":[{"field":"created_at","direction":"desc"}],"limit":limit})
+  js="""import fs from 'node:fs';import {compileDocumentQuery as c} from './workers/d1-operational-shadow/document-query.mjs';
+  const shapes=JSON.parse(fs.readFileSync(0,'utf8'));
+  console.log(JSON.stringify(shapes.map(q=>{const old=c({...q,collectionPath:'baseline_history'},'data_live_documents'); old.params[0]='posts';return [old,c(q,'data_live_documents')];})));"""
+  compiled=json.loads(subprocess.run(["node","--input-type=module","-e",js],input=json.dumps(shapes),text=True,check=True,capture_output=True,cwd=BASE.parents[2]).stdout)
+  def measure(q):
+   ticks=[0]
+   def progress():ticks[0]+=1;return 0
+   self.db.set_progress_handler(progress,100)
+   try:return self.db.execute(q["sql"],q["params"]).fetchall(),ticks[0]
+   finally:self.db.set_progress_handler(None,0)
+  for i,((old,new),shape) in enumerate(zip(compiled,shapes)):
+   previous,old_ticks=measure(old);current,new_ticks=measure(new)
+   self.assertEqual(previous,current)
+   ids=[row[0] for row in current]
+   self.assertEqual(len(ids),len(set(ids)))
+   if i<3:
+    self.assertNotIn("replaced-high",ids);self.assertNotIn("removed-high",ids)
+    self.assertNotIn("numeric-account",ids);self.assertNotIn("numeric-date",ids);self.assertNotIn("null-date",ids);self.assertNotIn("missing-date",ids)
+    tie_order=[id for id in ids if id in ("tie-z","tie-m","tie-a")]
+    self.assertEqual(tie_order,["tie-z","tie-m","tie-a"])
+    self.assertEqual([r[2] for r in current if r[0]=="overlay-wins"],["overlay-overlay-wins"])
+    if i in (1,2):self.assertTrue(all(json.loads(r[1])["character_version"]==2 for r in current))
+   if i==3:self.assertEqual(ids,["small-B","small-A"])
+   if i==4:self.assertEqual(ids,[])
+   self.assertEqual(old["order"],new["order"])
+   plan=self.db.execute("EXPLAIN QUERY PLAN "+new["sql"],new["params"]).fetchall()
+   self.assertTrue(any("idx_shadow_account_created_text" in row[3] for row in plan),plan)
+   self.assertTrue(any("idx_overlay_account_created_text" in row[3] for row in plan),plan)
+   if i<2:
+    # Count candidates fed into the final sort separately from SQLite VM work.
+    # These are local candidate rows, not Cloudflare's measured billing rows.
+    order_limit=" ORDER BY json_extract(payload_json,'$.created_at') DESC,id DESC LIMIT ? OFFSET ?"
+    self.assertTrue(old["sql"].endswith(order_limit));self.assertTrue(new["sql"].endswith(order_limit))
+    old_sort=self.db.execute("SELECT COUNT(*) FROM ("+old["sql"][:-len(order_limit)]+")",old["params"][:-2]).fetchone()[0]
+    new_sort=self.db.execute("SELECT COUNT(*) FROM ("+new["sql"][:-len(order_limit)]+")",new["params"][:-2]).fetchone()[0]
+    self.assertLessEqual(new_sort,2*shape["limit"])
+    self.assertLess(new_sort,old_sort)
+    self.assertLess(new_ticks,old_ticks/2,(old_ticks,new_ticks))
+    print(f"Live recent posts top-N shape={i}: sort candidates {old_sort}->{new_sort}; SQLite VM ticks(100 ops) {old_ticks}->{new_ticks} (not D1 billing rows)")
  def test_sparse_attribution_query_cost(self):
   self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts","old-owned",json.dumps({"account_id":"7","created_at":T}),"r",T,T))
   self.db.execute("INSERT INTO data_documents VALUES(?,?,?,?,?,?)",("posts","new-owned",json.dumps({"account_id":"7","owned_content_item_id":"item-new","draft_provenance":{"batchId":"batch-target"}}),"r",T,T))

@@ -83,5 +83,30 @@ export function compileDocumentQuery(input,table="data_documents"){
     if(input.limit===undefined&&offset===0)return {sql:"SELECT COUNT(*) AS count FROM "+table+" WHERE "+where,params,order:order.map(o=>o.field)};
     return {sql:"SELECT COUNT(*) AS count FROM (SELECT id FROM "+table+" WHERE "+where+" ORDER BY "+ordering+" LIMIT ? OFFSET ?)",params:[...params,input.limit??-1,offset],order:order.map(o=>o.field)};
   }
+  // The live view's UNION sorts all matching history before applying LIMIT.
+  // For this exact bounded recent-post shape, each disjoint live branch needs
+  // at most N eligible rows. Apply the view's overlay/tombstone suppression
+  // BEFORE limiting its baseline branch, then merge/sort with the same order.
+  // Both order columns and scalar predicates are exactly those supported by
+  // the existing account/date indexes (0012). No schema or admission change.
+  const account=filters.filter(f=>f.field==="account_id"&&f.op==="=="&&typeof f.value==="string");
+  const date=filters.filter(f=>f.field==="created_at"&&f.op===">="&&typeof f.value==="string");
+  const versions=filters.filter(f=>f.field==="character_version"&&f.op==="=="&&Number.isSafeInteger(f.value));
+  if(table==="data_live_documents"&&input.collectionPath==="posts"&&
+     input.after===undefined&&offset===0&&Number.isInteger(input.limit)&&limit<=200&&
+     orders.length===1&&orders[0].field==="created_at"&&orders[0].direction==="desc"&&
+     account.length===1&&date.length===1&&versions.length<=1&&filters.length===2+versions.length){
+    // These are the two non-operational branches of data_live_documents
+    // (0009); accounts/drafts cannot contribute to the literal posts scope.
+    // Keep exact projection fields, including immutable shadow timestamps.
+    const shadowSelect="id,payload_json,source_update_time AS revision,source_create_time AS created_at,source_update_time AS updated_at";
+    const overlay="SELECT "+select+" FROM data_documents d WHERE "+where+" ORDER BY "+ordering+" LIMIT ?";
+    const baseline="SELECT "+shadowSelect+" FROM document_shadow s WHERE "+where+
+      " AND NOT EXISTS(SELECT 1 FROM data_documents d WHERE d.collection_path=s.collection_path AND d.id=s.id)"+
+      " AND NOT EXISTS(SELECT 1 FROM data_deleted_documents t WHERE t.collection_path=s.collection_path AND t.id=s.id)"+
+      " ORDER BY "+ordering+" LIMIT ?";
+    return {sql:"SELECT "+select+" FROM (SELECT * FROM ("+overlay+") UNION ALL SELECT * FROM ("+baseline+")) ORDER BY "+ordering+" LIMIT ? OFFSET ?",
+      params:[...params,limit,...params,limit,limit,offset],order:order.map(o=>o.field)};
+  }
   return {sql:"SELECT "+select+" FROM "+table+" WHERE "+where+" ORDER BY "+ordering+" LIMIT ? OFFSET ?",params:[...params,limit,offset],order:order.map(o=>o.field)};
 }
